@@ -1,0 +1,58 @@
+name: Build Windows packages
+
+# Builds OrbitPlayer-Setup.exe and OrbitPlayer-Portable.zip and uploads
+# them as workflow artifacts. It never publishes a release.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+  pull_request:
+    paths:
+      - "dhakaflix-mpv/**"
+      - "packaging/**"
+      - "docs/**"
+      - ".github/workflows/build-windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache pinned downloads
+        uses: actions/cache@v4
+        with:
+          path: packaging/.cache
+          key: pinned-${{ hashFiles('packaging/build.ps1') }}
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build packages
+        shell: powershell
+        # Built-in TMDB credentials and the optional default gateway come from repository secrets.
+        # Pull-request builds never get them and are test builds only (-NoBuiltinTmdb).
+        env:
+          DFX_TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_ACCESS_TOKEN }}
+          DFX_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          DFX_DEFAULT_GATEWAY_URL: ${{ secrets.DEFAULT_GATEWAY_URL }}
+        run: |
+          if ("${{ github.event_name }}" -eq "pull_request") { $env:DFX_DEFAULT_GATEWAY_URL = ""; .\packaging\build.ps1 -Version "0.0.0-ci" -NoBuiltinTmdb }
+          else { .\packaging\build.ps1 -Version "${{ github.event.inputs.version }}" }
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrbitPlayer-${{ github.event.inputs.version || 'ci' }}
+          path: |
+            packaging/out/OrbitPlayer-Setup.exe
+            packaging/out/OrbitPlayer-Portable.zip
+            packaging/out/SHA256SUMS.txt
+          retention-days: 14

@@ -1,2 +1,319 @@
-# samonline-mpv-player
-SamOnline Integrated MPV Player
+<div align="center">
+
+# Orbit Player
+
+**A cinematic streaming experience**
+
+A Windows media player for h5ai media gateways: a poster homepage, folder browsing and search,
+with native playback in [mpv](https://mpv.io/).
+
+</div>
+
+---
+
+## Contents
+
+- [About](#about)
+- [Features](#features)
+- [Download and installation](#download-and-installation)
+- [Initial setup](#initial-setup)
+- [How to use](#how-to-use)
+- [System requirements](#system-requirements)
+- [Technology and acknowledgements](#technology-and-acknowledgements)
+- [Credits](#credits)
+- [Licensing](#licensing)
+- [Troubleshooting](#troubleshooting)
+- [Building from source](#building-from-source)
+- [Support and contribution](#support-and-contribution)
+
+## About
+
+Orbit Player connects to an h5ai media gateway on your network, indexes its folders and presents the
+library as a poster homepage. Movies, TV series and anime play directly from the server in mpv: nothing is
+downloaded first, and no extra streaming server or cloud service is involved.
+
+- **The gateway is the source of truth.** The homepage, search and folder browser are built from what the
+  server actually lists.
+- **Artwork and details from TMDB.** The player includes built-in TMDB credentials, so you do not need a TMDB
+  account or API key.
+- **One window.** Browsing, details, playback and the gateway's own folder view all stay inside the player.
+
+## Features
+
+### Available now
+
+| Area | What it does |
+|---|---|
+| Homepage | Poster rows built from the gateway, including recently uploaded titles, recently added movies, popular movies (IMDb Top 250), 1080p and 720p movies, Dual Audio, TV series and anime, plus **Continue Watching** and **Bookmarks**. |
+| Movies, TV series and anime | Sorted using the gateway's category folders. Series and anime open to their seasons and episodes. |
+| Quality grouping | 1080p and 720p releases of the same movie share one card. Choose the version with `q` or the quality button in the details panel. |
+| Search | Global search across the player's local index of the gateway. Press `/` or simply start typing. |
+| Movie details | Press `i` for the rating, genres, release date, runtime, director, cast and overview. |
+| TMDB posters and metadata | Posters, backdrops and details are fetched from TMDB and cached locally. When TMDB has no match, images from the gateway folder are used where available. |
+| Dual Audio | A **DUAL AUDIO** badge and homepage row for releases whose names mark two or more audio tracks (for example "Dual Audio" or "Multi Audio"). Detection is based on file and folder names only; the audio tracks themselves are not inspected. |
+| Playback | mpv with hardware decoding when available, an on-screen control bar (uosc) and seek-bar thumbnails (thumbfast). |
+| Audio tracks and subtitles | Subtitle and audio-track buttons in the control bar. The audio button appears when a file has more than one audio track. |
+| Resume | Playback positions are saved, and unfinished titles appear in **Continue Watching**. |
+| Bookmarks | Bookmark movies, episodes or folders. Bookmarks are kept across restarts, and items that are no longer available are marked. |
+| Gateway browser | The **Gateway** button opens the gateway's original folder structure inside the player. |
+| Settings and About | Gateway address, connection test, optional TMDB credentials, and an About window with credits, licences and the TMDB attribution. |
+| Packages | A Windows installer (per-user by default, no administrator prompt) and a portable ZIP. |
+
+### Planned (not available yet)
+
+- Support for other server types, such as plain HTTP folder listings and FTP, with a separate catalogue for each gateway.
+- A small built-in starter index so the homepage is not empty while the first index is built.
+- Android phone and Android TV versions.
+
+## Download and installation
+
+> **No release has been published yet.** Until one is available, the packages can be built from this
+> repository (see [Building from source](#building-from-source)). Published releases will appear on this
+> repository's Releases page.
+
+There are two packages:
+
+| Package | File | Use it if you want |
+|---|---|---|
+| Installer | `OrbitPlayer-Setup.exe` | A normal installation with Start Menu entries and an uninstaller. |
+| Portable | `OrbitPlayer-Portable.zip` | To run the player from any writable folder, such as a USB drive, without installing it. |
+
+### Installer
+
+1. Run `OrbitPlayer-Setup.exe`. By default it installs for the current user only, without an administrator
+   prompt. You can choose to install for all users instead.
+2. Leave **Create a desktop shortcut** ticked if you want a desktop shortcut.
+3. Finish the setup. The player can start straight away.
+
+The installer adds these Start Menu entries: **Orbit Player**, **Orbit Player Settings**,
+**Orbit Player Read Me** and **Uninstall Orbit Player**.
+
+### Portable ZIP
+
+1. Extract `OrbitPlayer-Portable.zip` to a writable folder, for example `D:\Apps` or a USB drive.
+   Do not extract it into `Program Files`.
+2. Open the extracted `OrbitPlayer-Portable` folder and run `OrbitPlayer.exe`.
+
+The file `portable.flag` turns on portable mode: all your data is stored in the `data` folder next to the
+exe. To upgrade, replace everything except the `data` folder.
+
+### Uninstall
+
+- **Installer version:** uninstall from Windows *Settings > Apps* or with **Uninstall Orbit Player** in the
+  Start Menu. You are asked whether to also delete your settings, bookmarks, history and caches. The default
+  answer is **No**, which keeps them.
+- **Portable version:** close the player and delete the `OrbitPlayer-Portable` folder.
+
+## Initial setup
+
+The **Settings** window opens the first time the player starts.
+
+1. Under **Gateway URL**, enter the address of your h5ai media gateway, for example `http://192.168.0.10/`.
+   This is the only required setting; no gateway is preconfigured.
+2. Click **Test connection**. The result shows whether the gateway is reachable and whether TMDB accepted
+   the credentials, for example *"TMDB (built-in credentials): credentials accepted."*
+3. Click **Save and launch**.
+
+The player then builds a search index of your gateway in the background. The homepage and search fill in as
+the index grows, which can take a few minutes on large gateways.
+
+### TMDB credentials
+
+No TMDB account or API key is needed: TMDB works out of the box with the player's built-in credentials.
+
+Users who have been given their own authorised TMDB credentials can enter them under
+**Advanced: TMDB credentials** in Settings. The fields are masked (tick **Show keys** to reveal them),
+and leaving a field empty keeps its current value. **Use the built-in credentials** removes your own
+credentials again.
+
+### Changing settings later
+
+- Installer version: open **Orbit Player Settings** from the Start Menu.
+- Portable version: run `OrbitPlayer.exe --setup`.
+
+If the player is already running, the changes apply the next time it starts.
+
+### Where your data is stored
+
+| Data | Installer version | Portable version |
+|---|---|---|
+| Settings (`config.json`), bookmarks, history | `%LOCALAPPDATA%\OrbitPlayer` | `data\` |
+| Poster and metadata cache | `%LOCALAPPDATA%\OrbitPlayer\tmdb_cache` | `data\tmdb_cache` |
+| Search index | `%LOCALAPPDATA%\OrbitPlayer\cache` | `data\cache` |
+| Logs | `%LOCALAPPDATA%\OrbitPlayer\logs` | `data\logs` |
+
+**Upgrading from the previous name.** Earlier versions were called SamOnline MPV and kept their data in
+`%LOCALAPPDATA%\SamOnlineMPV`. The first time Orbit Player starts, it copies that folder to
+`%LOCALAPPDATA%\OrbitPlayer`, verifies every file (file list, size and SHA-256) and then renames the old folder
+to `SamOnlineMPV.migrated`, which stays as a rollback copy. If anything goes wrong, nothing is changed: Orbit Player
+uses the old folder for that session and tries again at the next start. If both folders already exist, nothing is
+merged and `OrbitPlayer` is used. The portable version keeps its `data` folder as it is. To go back to the
+old data, close Orbit Player, delete `%LOCALAPPDATA%\OrbitPlayer` and rename `SamOnlineMPV.migrated` back to
+`SamOnlineMPV`. When you no longer need the rollback copy, delete `SamOnlineMPV.migrated`, or choose
+*Delete my data* when uninstalling.
+
+`config.json` contains your gateway address and, only if you entered them, your own TMDB credentials. Do not
+share it or the portable `data` folder. The player uses its own mpv configuration; an existing mpv
+installation and its `%APPDATA%\mpv` settings are never loaded or changed.
+
+## How to use
+
+### Homepage and library
+
+Use the arrow keys or the mouse to move between cards and rows, and **Enter** or a click to open a title.
+
+| Key | Action |
+|---|---|
+| Arrow keys / mouse wheel | Move the selection |
+| Enter / click | Play a movie, or open a series, folder or file |
+| `i` | Show or hide the details panel |
+| `q` | Switch quality (for example 1080p / 720p) |
+| `b` or Ctrl+B | Bookmark the selected item |
+| Ctrl+M | Show bookmarks |
+| `/` or start typing | Search |
+| Ctrl+H | Back to the top of the homepage |
+| Ctrl+R | Refresh posters |
+| Backspace | Close the details panel, or go back |
+| Esc | Leave fullscreen, or close the details panel |
+
+In the folder browser and search results you can also use **Tab** to switch focus, **Ctrl+G** to switch
+between the poster grid and the list, and **F2** to show all releases.
+
+### Search
+
+Press `/` or start typing on the homepage. Search covers the whole local index of the gateway, so results
+appear only for parts of the gateway that have already been indexed.
+
+### Opening movies and episodes
+
+- **Movies:** select a card and press **Enter**, or open the details panel with `i` and choose **Play**.
+  If the movie exists in more than one quality, choose the version with `q` first.
+- **Series and anime:** open the card to see its seasons and episodes, then select an episode.
+- **Gateway folders:** click **Gateway** at the top of the homepage to browse the gateway's original folders.
+
+### Playback controls
+
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| Left / Right | Seek 5 seconds |
+| Shift+Left / Shift+Right | Seek 30 seconds |
+| Up / Down | Volume |
+| Enter or F | Toggle fullscreen |
+| Esc | Leave fullscreen; when not in fullscreen, return to the library |
+| M | Mute |
+| Backspace | Stop and return to the library |
+| `g` | Show or hide the library over the video |
+
+Move the mouse to show the control bar at the bottom of the video. It contains the seek bar, play/pause,
+subtitles, audio tracks, playback speed and fullscreen.
+
+### Audio tracks and subtitles
+
+Use the subtitle and audio-track buttons in the control bar to choose a track. The audio-track button is
+shown when the file contains more than one audio track.
+
+### Bookmarks and Continue Watching
+
+- Press `b` / **Ctrl+B**, or click **Bookmark** in the details panel, to save a movie, episode or folder.
+- Open your list with **Ctrl+M** or the **Bookmarks** button. Bookmarks are stored locally and kept across
+  restarts.
+- Titles you stop part-way through appear in **Continue Watching**, and resume from where you left off.
+
+### Settings and About
+
+The **Settings** window holds the gateway address, the connection test and the advanced TMDB section. Its
+**About** button shows the version, credits, the project repository, the TMDB attribution and the licences of
+the bundled components.
+
+## System requirements
+
+| Requirement | Details |
+|---|---|
+| Operating system | Windows 10 version 1809 or later, or Windows 11, 64-bit (x64). This is the installer's minimum; development and testing were done on Windows 11 Pro. |
+| Network | Access to your h5ai gateway, which is usually only reachable on its own network. Internet access is needed for TMDB posters and details; the catalogue works without it. |
+| Included | mpv, Node.js, uosc and thumbfast are bundled. The launcher uses the .NET Framework 4.x that is part of Windows 10 and 11. |
+| Disk space | About 220 MB once installed or extracted (the portable ZIP is about 90 MB), plus the local cache. The cache grows with the gateway: about 150 MB, including a 120 MB search index, for a gateway with roughly 317,000 entries. |
+
+**Hardware decoding:** the player uses mpv's `hwdec=auto-safe` setting. It decodes on the graphics card when
+the card and driver support the video format, and otherwise falls back to software decoding, which uses more
+CPU. Older graphics cards may not support some formats, such as HEVC or AV1, in hardware.
+
+Other devices and platforms, including Windows on ARM, have not been tested.
+
+## Technology and acknowledgements
+
+| Component | Role | Licence |
+|---|---|---|
+| [mpv](https://mpv.io/) ([source](https://github.com/mpv-player/mpv)) | Media player engine; Windows build by [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) | GPL-2.0-or-later (distributed under the GNU GPL) |
+| [uosc](https://github.com/tomasklaen/uosc) | On-screen controls | LGPL-2.1 |
+| [thumbfast](https://github.com/po5/thumbfast) | Seek-bar thumbnails | MPL-2.0 |
+| [Node.js](https://nodejs.org/) | Runtime for the catalogue helper workers | MIT |
+| [Inno Setup](https://jrsoftware.org/isinfo.php) | Installer (build tool only) | Inno Setup License |
+| [Octicons](https://github.com/primer/octicons) | GitHub mark in the About window | MIT |
+
+Thanks to the developers and contributors of these projects and of the libraries they include.
+The full notices are in [`packaging/THIRD_PARTY_NOTICES.md`](packaging/THIRD_PARTY_NOTICES.md) and the licence
+texts in [`packaging/licenses/`](packaging/licenses/). Packaged builds include them as
+`THIRD_PARTY_NOTICES.txt` and the `licenses` folder.
+
+### TMDB
+
+<a href="https://www.themoviedb.org/"><img src="shared/about/tmdb_logo_blue_short.svg" alt="The Movie Database (TMDB)" height="24"></a>
+
+Movie and television metadata, posters and ratings are provided by [TMDB](https://www.themoviedb.org/).
+
+**This product uses the TMDB API but is not endorsed or certified by TMDB.**
+
+## Credits
+
+**Designed & Developed by Md Boneyamin Saimon**
+
+GitHub: [https://github.com/queenhunter/orbit-player](https://github.com/queenhunter/orbit-player)
+
+## Licensing
+
+- **Project licence:** not chosen yet. Until a `LICENSE` file is added to this repository, no licence is
+  granted for the project's own code.
+- **Bundled components** keep their own licences (see the table above). mpv is distributed under the GNU GPL.
+- **Open source-distribution requirements:** before a public binary release, the corresponding source for the
+  bundled GPL binaries (mpv and its statically linked libraries) must be provided with the release or through a
+  written offer, and the FFmpeg build configuration still has to be confirmed. See
+  [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md) for the current status.
+
+## Troubleshooting
+
+| Problem | What to try |
+|---|---|
+| "No gateway configured" | Open Settings and enter the gateway URL. |
+| Gateway not reachable | The gateway is usually only reachable on its own network (ISP or LAN). Check the address in a web browser, then use **Test connection** in Settings. |
+| No posters, ratings or details | TMDB may be unreachable from your network. Use **Test connection** in Settings. If you entered your own credentials and they were rejected, choose **Use the built-in credentials**. Press **Ctrl+R** to refresh posters. |
+| Homepage or search is empty or incomplete | The index is still being built in the background. Wait a few minutes; the homepage and search fill in as it progresses. |
+| Index or cache seems broken | Close the player and delete the `cache` folder (search index) or `tmdb_cache` folder (posters and metadata) in your data folder. Both are rebuilt on the next start. Bookmarks and history are stored separately and are not affected. |
+| Video does not play or stutters | Check that the gateway is reachable and the file opens in a web browser. Large files need a stable connection to the gateway. |
+| No audio-track button | The file has only one audio track. A "Dual Audio" badge is based on the release name and does not guarantee two tracks. |
+| Subtitles missing | Use the subtitle button in the control bar to see which subtitle tracks the file contains. |
+| "Already running" | Only one instance can run at a time. Close the open player window first. |
+
+Logs are in the `logs` folder listed in [Where your data is stored](#where-your-data-is-stored).
+
+## Building from source
+
+The Windows packages are built with `packaging\build.ps1` using free tools that are built into Windows, plus
+Inno Setup for the installer. Prerequisites and options are described in
+[`docs/BUILDING.md`](docs/BUILDING.md).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0
+```
+
+## Support and contribution
+
+- **Bug reports and feature requests:** open an issue on
+  [GitHub Issues](https://github.com/queenhunter/orbit-player/issues). Include the version shown in
+  **About**, your Windows version, the steps to reproduce the problem and, if possible, the relevant log lines.
+  Remove your gateway address and any credentials before posting, and never attach `config.json`.
+- **Contributions:** pull requests are built automatically by the repository's GitHub Actions workflow. Until a
+  project licence has been chosen, please open an issue to discuss a change before starting work on it.
+
+There is no other official support channel.

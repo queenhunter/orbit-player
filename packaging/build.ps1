@@ -1,0 +1,345 @@
+﻿<#
+.SYNOPSIS
+  Builds the Orbit Player Windows packages:
+    packaging\out\OrbitPlayer-Setup.exe     (Inno Setup installer)
+    packaging\out\OrbitPlayer-Portable.zip  (extract and run)
+.DESCRIPTION
+  Every third-party download is pinned by URL and SHA-256 and cached in
+  packaging\.cache. Nothing personal is packaged as text (no gateway address,
+  TMDB credentials, cookies or local paths); a leak scan fails the build if any
+  are found in the staged files. The built-in TMDB credentials and the optional
+  default gateway are compiled into the launcher in obfuscated form only.
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0
+#>
+[CmdletBinding()]
+param(
+    [string]$Version = "0.1.0",
+    [switch]$SkipInstaller,
+    [string]$Iscc = "",
+    [string]$CacheDir = "",
+    [switch]$NoBuiltinTmdb,
+    [switch]$TestBuild
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function J { [IO.Path]::Combine([string[]]$args) }
+
+$Pkg   = $PSScriptRoot
+$Root  = Split-Path $Pkg -Parent
+$Src   = J $Root "dhakaflix-mpv"
+$Cache = if ($CacheDir) { $CacheDir } else { J $Pkg ".cache" }
+# -TestBuild: a test-only package with its own data folder (%LOCALAPPDATA%\OrbitPlayer-Test), AppId, mutex and name,
+# and DFX_TEST_GUARD=1, so it can never use the real data folder. Its output goes to packaging\out\testbuild.
+$Out   = if ($TestBuild) { J $Pkg "out" "testbuild" } else { J $Pkg "out" }
+$DataFolder = if ($TestBuild) { "OrbitPlayer-Test" } else { "OrbitPlayer" }
+# Data folder of the previous product name: the launcher migrates it once (test builds: its -Test folder only)
+$LegacyDataFolder = if ($TestBuild) { "SamOnlineMPV-Test" } else { "SamOnlineMPV" }
+$MutexName  = "$DataFolder-Running"
+if ($TestBuild) { Write-Warning "-TestBuild: test-only package (data folder $DataFolder). Never release it." }
+$Work  = J $Out "work"
+$Stage = J $Work "OrbitPlayer"
+$App   = J $Stage "app"
+
+$NumVer = [regex]::Match($Version, '^\d+\.\d+\.\d+').Value
+if (-not $NumVer) { throw "Invalid -Version '$Version' (expected e.g. 0.1.0 or 0.1.0-beta.1)" }
+
+# ---- pinned third-party components ------------------------------------------
+$Pins = [ordered]@{
+    mpv       = @{ File = "mpv-x86_64-20261210-git-afd386480c.7z"
+                   Url  = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z"
+                   Sha  = "F91B579ECBBF620C7DCD4DE100E5A79589FB5EA224E9D2E95C78C792D5EEA63A" }
+    node      = @{ File = "node-v26.15.0-win-x64.zip"
+                   Url  = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip"
+                   Sha  = "879421A4C4FC4C77A55C8E12AC1E1DADB3C4D4A52292D89D86A853468BA97F53" }
+    uosc      = @{ File = "uosc-5.12.0.zip"
+                   Url  = "https://github.com/tomasklaen/uosc/releases/download/5.12.0/uosc.zip"
+                   Sha  = "CE5CF6BD1552DE4B7CB166804F596CDA678694F813041DA89565171600385165" }
+    uoscconf  = @{ File = "uosc-5.12.0.conf"
+                   Url  = "https://github.com/tomasklaen/uosc/releases/download/5.12.0/uosc.conf"
+                   Sha  = "49FD86337F6F22873989C2D70F3F0E5B4F6EEE9A431612136ECD68028D6B7800" }
+    thumbfast = @{ File = "thumbfast-330d25f.lua"
+                   Url  = "https://raw.githubusercontent.com/po5/thumbfast/330d25ff55c749046051370a2afe5cd045e8f9fe/thumbfast.lua"
+                   Sha  = "FF7CE48F324044AF84D3E351BDBA3B26507260D0057368E532175DB142B99D99" }
+}
+
+# uosc options the DhakaFlix player was tested with (everything else = uosc defaults)
+$UoscControls = "play-pause,menu,gap,<video,audio>subtitles,<has_many_audio>audio,<has_many_video>video,<has_many_edition>editions,<stream>stream-quality,gap,space,<video,audio>speed,space,shuffle,loop-playlist,loop-file,gap,prev,items,next,gap,fullscreen"
+
+function Get-Pinned($p) {
+    $dest = J $Cache $p.File
+    if (-not (Test-Path $dest)) {
+        Write-Host "  downloading $($p.Url)"
+        & curl.exe -fsSL --retry 3 -o "$dest.part" $p.Url
+        if ($LASTEXITCODE -ne 0) { throw "download failed: $($p.Url)" }
+        Move-Item "$dest.part" $dest -Force
+    }
+    $h = (Get-FileHash $dest -Algorithm SHA256).Hash
+    if ($h -ne $p.Sha) { throw "SHA-256 mismatch for $($p.File): got $h, expected $($p.Sha)" }
+    return $dest
+}
+
+Write-Host "== Orbit Player $Version =="
+New-Item -ItemType Directory -Force $Cache, $Out | Out-Null
+$Zip   = J $Out "OrbitPlayer-Portable.zip"
+$Setup = J $Out "OrbitPlayer-Setup.exe"
+$Sums  = J $Out "SHA256SUMS.txt"
+foreach ($f in $Zip, $Setup, $Sums) { if (Test-Path $f) { Remove-Item $f -Force } }
+
+Write-Host "[1/7] third-party components (pinned)"
+$F = @{}
+foreach ($k in $Pins.Keys) { $F[$k] = Get-Pinned $Pins[$k] }
+
+Write-Host "[2/7] staging"
+if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
+foreach ($d in (J $App "mpv" "mpv"), (J $App "node"), (J $App "dhakaflix" "scripts"), (J $App "config" "scripts"), (J $App "config" "script-opts"), (J $Stage "licenses")) {
+    New-Item -ItemType Directory -Force $d | Out-Null
+}
+
+# mpv (shinchiro build). d3dcompiler_43.dll is deliberately not shipped: Windows 10/11 include d3dcompiler_47.
+$mx = J $Work "mpv-extract"
+New-Item -ItemType Directory -Force $mx | Out-Null
+$sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+if ($sevenZip) { & $sevenZip.Source x -y "-o$mx" $F.mpv | Out-Null }
+else { & (J $env:SystemRoot "System32" "tar.exe") -xf $F.mpv -C $mx }
+if ($LASTEXITCODE -ne 0) { throw "could not extract $($F.mpv)" }
+Copy-Item (J $mx "mpv.exe"), (J $mx "mpv.com") (J $App "mpv")
+Copy-Item (J $mx "mpv" "fonts.conf") (J $App "mpv" "mpv")
+$Icon = J $mx "installer" "mpv-icon.ico"   # fallback only; replaced by the generated brand icon below
+
+# Node.js runtime for the helper workers (node.exe + its licence only)
+$z = [IO.Compression.ZipFile]::OpenRead($F.node)
+try {
+    foreach ($e in $z.Entries) {
+        if ($e.FullName -match '^node-v[^/]+/(node\.exe|LICENSE)$') {
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (J $App "node" $Matches[1]), $true)
+        }
+    }
+} finally { $z.Dispose() }
+if (-not (Test-Path (J $App "node" "node.exe"))) { throw "node.exe not found in $($F.node)" }
+
+# uosc (unmodified; only its .conf options are set) and thumbfast (unmodified)
+$ux = J $Work "uosc-extract"
+[IO.Compression.ZipFile]::ExtractToDirectory($F.uosc, $ux)
+Copy-Item (J $ux "scripts" "uosc") (J $App "config" "scripts") -Recurse
+if (Test-Path (J $ux "fonts")) { Copy-Item (J $ux "fonts") (J $App "config") -Recurse }
+Get-ChildItem (J $App "config" "scripts" "uosc" "bin") -Filter "ziggy-*" | Where-Object { $_.Name -ne "ziggy-windows.exe" } | Remove-Item -Force
+$hits = 0
+$lines = foreach ($l in [IO.File]::ReadAllLines($F.uoscconf, [Text.Encoding]::UTF8)) {
+    if ($l -eq "autohide=no") { $hits++; "autohide=yes" }
+    elseif ($l -like "controls=*") { $hits++; "controls=$UoscControls" }
+    else { $l }
+}
+if ($hits -ne 2) { throw "uosc.conf layout changed ($hits overrides applied); review the overrides" }
+[IO.File]::WriteAllLines((J $App "config" "script-opts" "uosc.conf"), [string[]]$lines, (New-Object Text.UTF8Encoding $false))
+Copy-Item $F.thumbfast (J $App "config" "scripts" "thumbfast.lua")
+Copy-Item (J $Pkg "config" "mpv.conf"), (J $Pkg "config" "input.conf") (J $App "config")
+
+# DhakaFlix player script and helper workers
+Copy-Item (J $Src "scripts" "dhakaflix.lua") (J $App "dhakaflix" "scripts")
+foreach ($f in "dfx_paths.mjs", "home_builder.mjs", "indexer_tsv.mjs", "tmdb_worker.mjs", "img2bgra.cs") {
+    Copy-Item (J $Src $f) (J $App "dhakaflix")
+}
+
+Write-Host "[3/7] compiling launcher and img2bgra (.NET Framework 4.x csc)"
+# About window content shared with the planned Android apps (shared/about), embedded into the launcher
+$AboutDir = J $Root "shared" "about"
+$AboutFiles = "about.json", "tmdb_logo_blue_short.png", "github_mark_white.png"
+foreach ($f in $AboutFiles) { if (-not (Test-Path (J $AboutDir $f))) { throw "missing shared/about/$f" } }
+$AboutRes = $AboutFiles | ForEach-Object { "/resource:$(J $AboutDir $_),$_" }
+
+# ---- built-in TMDB credentials --------------------------------------------------
+# TMDB works out of the box: the project's own credentials are compiled into the launcher, obfuscated so
+# they never appear as plain text in the package. They are never stored in the source tree: the build
+# reads DFX_TMDB_READ_TOKEN / DFX_TMDB_API_KEY (CI secrets) or the gitignored packaging\secrets\tmdb.local.env
+# (TMDB_READ_ACCESS_TOKEN=..., TMDB_API_KEY=...). The values are never printed.
+$TmdbToken = ([string]$env:DFX_TMDB_READ_TOKEN).Trim()
+$TmdbKey = ([string]$env:DFX_TMDB_API_KEY).Trim()
+$TmdbSource = "environment"
+$TmdbSecretFile = J $Pkg "secrets" "tmdb.local.env"
+if (-not $TmdbToken -and -not $TmdbKey -and (Test-Path $TmdbSecretFile)) {
+    foreach ($l in Get-Content $TmdbSecretFile) {
+        if ($l -match '^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$') {
+            $v = $Matches[2].Trim('"', "'")
+            if ($Matches[1] -eq 'TMDB_READ_ACCESS_TOKEN') { $TmdbToken = $v }
+            if ($Matches[1] -eq 'TMDB_API_KEY') { $TmdbKey = $v }
+        }
+    }
+    $TmdbSource = "packaging\secrets\tmdb.local.env"
+}
+function Test-Tmdb([hashtable]$headers, [string]$query) {
+    try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Headers $headers -Uri ("https://api.themoviedb.org/3/configuration" + $query)).StatusCode }
+    catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
+}
+if ($NoBuiltinTmdb) {
+    $TmdbToken = ""; $TmdbKey = ""
+    Write-Warning "-NoBuiltinTmdb: this build has NO built-in TMDB credentials (test builds only, never release it)."
+} elseif (-not $TmdbToken -and -not $TmdbKey) {
+    throw "Built-in TMDB credentials not found. Put them in packaging\secrets\tmdb.local.env or set DFX_TMDB_READ_TOKEN / DFX_TMDB_API_KEY (use -NoBuiltinTmdb only for test builds)."
+} else {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    if ($TmdbToken) {
+        $code = Test-Tmdb @{ Authorization = "Bearer $TmdbToken"; Accept = "application/json" } ""
+        if ($code -ne 200) { throw "The built-in TMDB read token was rejected or TMDB is unreachable (HTTP $code). Not building." }
+    }
+    if ($TmdbKey) {
+        $code = Test-Tmdb @{ Accept = "application/json" } ("?api_key=" + [uri]::EscapeDataString($TmdbKey))
+        if ($code -ne 200) { throw "The built-in TMDB API key was rejected or TMDB is unreachable (HTTP $code). Not building." }
+    }
+    Write-Host ("  built-in TMDB credentials verified with TMDB (from {0}{1}{2})" -f $TmdbSource, $(if ($TmdbToken) { '; read token' } else { '' }), $(if ($TmdbKey) { '; API key' } else { '' }))
+}
+function Obf([string]$s, [byte[]]$k) {
+    # (shared by the TMDB credentials and the default gateway below)
+    $b = [Text.Encoding]::UTF8.GetBytes($s)
+    $o = for ($i = 0; $i -lt $b.Length; $i++) { ($b[$i] -bxor $k[$i % $k.Length] -bxor (($i * 31) -band 0xFF)) }
+    if ($o) { ($o | ForEach-Object { $_.ToString() }) -join ',' } else { '' }
+}
+$ObfKey = New-Object byte[] 32
+# ---- default gateway (pre-filled on the first-run screen) -----------------------
+# Optional. Read from DFX_DEFAULT_GATEWAY_URL (CI secret) or the gitignored packaging\secrets\gateway.local.env
+# (DEFAULT_GATEWAY_URL=http://...). Like the TMDB values it is compiled into the launcher obfuscated and never
+# stored in the source tree or a packaged text file. Obfuscation is not secrecy: the address can be recovered
+# from the package. Users can change it on the first-run screen and in Settings.
+$DefaultGateway = ([string]$env:DFX_DEFAULT_GATEWAY_URL).Trim()
+$GatewaySource = "environment"
+$GatewaySecretFile = J $Pkg "secrets" "gateway.local.env"
+if (-not $DefaultGateway -and (Test-Path $GatewaySecretFile)) {
+    foreach ($l in Get-Content $GatewaySecretFile) {
+        if ($l -match '^\s*DEFAULT_GATEWAY_URL\s*=\s*(.*?)\s*$') { $DefaultGateway = $Matches[1].Trim('"', "'") }
+    }
+    $GatewaySource = "packaging\secrets\gateway.local.env"
+}
+if ($DefaultGateway) {
+    if ($DefaultGateway -notmatch '^https?://[^\s/]+') { throw "DEFAULT_GATEWAY_URL must be an http:// or https:// address." }
+    if (-not $DefaultGateway.EndsWith('/')) { $DefaultGateway += '/' }
+    Write-Host "  default gateway compiled in (from $GatewaySource)"
+} else {
+    Write-Warning "No default gateway (DEFAULT_GATEWAY_URL): the first-run screen starts with an empty Gateway URL field."
+}
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($ObfKey)
+New-Item -ItemType Directory -Force $Work | Out-Null
+$BuiltinCs = J $Work "BuiltinTmdb.g.cs"
+$Ns = "OrbitPlayer"
+@"
+namespace $Ns { static class BuiltinTmdb {
+    static readonly byte[] K = { $(($ObfKey | ForEach-Object { $_.ToString() }) -join ',') };
+    static readonly byte[] T = { $(Obf $TmdbToken $ObfKey) };
+    static readonly byte[] A = { $(Obf $TmdbKey $ObfKey) };
+    internal static string D(byte[] d) { byte[] o = new byte[d.Length]; for (int i = 0; i < d.Length; i++) o[i] = (byte)(d[i] ^ K[i % K.Length] ^ (byte)((i * 31) & 0xFF)); return System.Text.Encoding.UTF8.GetString(o); }
+    public static bool Available { get { return T.Length > 0 || A.Length > 0; } }
+    public static string ReadToken { get { return D(T); } }
+    public static string ApiKey { get { return D(A); } }
+}
+static class BuiltinGateway {
+    static readonly byte[] G = { $(Obf $DefaultGateway $ObfKey) };
+    public static string Url { get { return BuiltinTmdb.D(G); } }
+} }
+"@ | Set-Content -Encoding UTF8 $BuiltinCs
+
+$Csc = J $env:WINDIR "Microsoft.NET" "Framework64" "v4.0.30319" "csc.exe"
+# Brand icon generated from code (keeps mpv's logo out of our launcher/installer)
+$BrandIcon = J $Work "app-icon.ico"
+& $Csc /nologo /optimize+ /target:exe /r:System.Drawing.dll "/out:$(J $Work 'makeicon.exe')" (J $Pkg "launcher" "MakeIcon.cs")
+if ($LASTEXITCODE -eq 0) { & (J $Work 'makeicon.exe') $BrandIcon }
+if ($LASTEXITCODE -eq 0 -and (Test-Path $BrandIcon)) { $Icon = $BrandIcon } else { Write-Warning "brand icon generation failed; using mpv's icon" }
+if (-not (Test-Path $Csc)) { throw "C# compiler from .NET Framework 4.x not found: $Csc" }
+& $Csc /nologo /optimize+ /target:exe "/out:$(J $App 'dhakaflix' 'img2bgra.exe')" (J $Src "img2bgra.cs")
+if ($LASTEXITCODE -ne 0) { throw "img2bgra build failed" }
+$BuildInfo = J $Work "BuildInfo.cs"
+@"
+[assembly: System.Reflection.AssemblyTitle("Orbit Player")]
+[assembly: System.Reflection.AssemblyProduct("Orbit Player")]
+[assembly: System.Reflection.AssemblyDescription("Orbit Player")]
+[assembly: System.Reflection.AssemblyVersion("$NumVer.0")]
+[assembly: System.Reflection.AssemblyFileVersion("$NumVer.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("$Version")]
+namespace OrbitPlayer { static class BuildInfo { public const string Version = "$Version"; public static readonly bool TestBuild = $(if ($TestBuild) { 'true' } else { 'false' }); public const string DataFolder = "$DataFolder"; public const string MutexName = "$MutexName"; public const string LegacyDataFolder = "$LegacyDataFolder"; public const string LegacyMutexName = "$LegacyDataFolder-Running"; } }
+"@ | Set-Content -Encoding UTF8 $BuildInfo
+& $Csc /nologo /optimize+ /target:winexe /platform:anycpu "/win32icon:$Icon" /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$(J $Stage 'OrbitPlayer.exe')" (J $Pkg "launcher" "OrbitLauncher.cs") $BuildInfo $BuiltinCs $AboutRes
+$launcherExit = $LASTEXITCODE
+Remove-Item $BuiltinCs -Force -ErrorAction SilentlyContinue   # the generated credential source never outlives the compile
+if ($launcherExit -ne 0) { throw "launcher build failed" }
+
+Write-Host "[4/7] licences and documentation"
+Copy-Item (J $Pkg "licenses" "*") (J $Stage "licenses")
+Copy-Item (J $Pkg "THIRD_PARTY_NOTICES.md") (J $Stage "THIRD_PARTY_NOTICES.txt")
+Copy-Item (J $Root "docs" "USER_GUIDE.md") (J $Stage "README.txt")
+if (Test-Path (J $Root "LICENSE")) { Copy-Item (J $Root "LICENSE") (J $Stage "LICENSE.txt") }
+else { Write-Warning "No project LICENSE file yet - a GPL-compatible licence must be chosen before any public release." }
+
+Write-Host "[5/7] scanning staged files for private data"
+$patterns = @('172\.16\.50\.', '[A-Za-z]:\\{1,2}Github\\{1,2}', '[A-Za-z]:\\{1,2}Users\\{1,2}', 'MPV Player\\{1,2}mpv', 'dfx_test(?!_guard)')
+$secrets = New-Object System.Collections.Generic.List[string]
+if ($env:APPDATA) {
+    foreach ($envFile in (J $env:APPDATA "OrbitPlayer" "tmdb.env"), (J $env:APPDATA "SamOnlineMPV" "tmdb.env")) {
+    if (Test-Path $envFile) {
+        foreach ($l in Get-Content $envFile) {
+            $v = (($l -split '=', 2) + @('', ''))[1].Trim().Trim('"', "'")
+            if ($v.Length -ge 16) { $secrets.Add($v) }
+        }
+    }
+    }
+}
+if ($env:LOCALAPPDATA) {
+    $devCfg = J $env:LOCALAPPDATA "DhakaFlixMPV" "config.json"
+    if (Test-Path $devCfg) {
+        try {
+            $c = Get-Content $devCfg -Raw | ConvertFrom-Json
+            foreach ($v in @($c.tmdbReadToken, $c.tmdbApiKey)) { if ($v -and $v.Length -ge 16) { $secrets.Add($v) } }
+        } catch { }
+    }
+}
+foreach ($v in @($TmdbToken, $TmdbKey)) { if ($v -and $v.Length -ge 16 -and -not $secrets.Contains($v)) { $secrets.Add($v) } }
+$textExt = ".lua", ".mjs", ".js", ".conf", ".cs", ".txt", ".md", ".json", ".bat", ".ps1"
+$bad = New-Object System.Collections.Generic.List[string]
+foreach ($file in Get-ChildItem $Stage -Recurse -File) {
+    if ($textExt -notcontains $file.Extension.ToLower()) { continue }
+    if ($file.DirectoryName -like "*\licenses*") { continue }
+    $t = [IO.File]::ReadAllText($file.FullName)
+    $rel = $file.FullName.Substring($Stage.Length)
+    foreach ($p in $patterns) { if ($t -match $p) { $bad.Add("$rel matches $p") } }
+    foreach ($s in $secrets) { if ($t.Contains($s)) { $bad.Add("$rel contains a local TMDB credential") } }
+}
+# The built-in credentials are compiled in obfuscated form; no binary we build may carry them as plain text.
+$latin = [Text.Encoding]::GetEncoding(28591)
+foreach ($file in @(Get-ChildItem $Stage -File -Filter *.exe) + @(Get-ChildItem (J $App "dhakaflix") -Recurse -File -Filter *.exe)) {
+    $t = $latin.GetString([IO.File]::ReadAllBytes($file.FullName))
+    foreach ($s in $secrets) {
+        if ($t.Contains($s) -or $t.Contains($latin.GetString([Text.Encoding]::Unicode.GetBytes($s)))) { $bad.Add("$($file.Name) contains a TMDB credential in plain text") }
+    }
+    if ($DefaultGateway -and ($t.Contains($DefaultGateway) -or $t.Contains($latin.GetString([Text.Encoding]::Unicode.GetBytes($DefaultGateway))))) { $bad.Add("$($file.Name) contains the default gateway in plain text") }
+}
+if (Test-Path $BuiltinCs) { $bad.Add("the generated BuiltinTmdb.g.cs was not removed") }
+if ($bad.Count -gt 0) { $bad | ForEach-Object { Write-Host "  LEAK: $_" -ForegroundColor Red }; throw "Private data found in staged files." }
+Write-Host ("  clean ({0} credential values checked)" -f $secrets.Count)
+
+Write-Host "[6/7] portable zip"
+$PortDir = J $Work "portable" "OrbitPlayer-Portable"
+New-Item -ItemType Directory -Force (Split-Path $PortDir -Parent) | Out-Null
+Copy-Item $Stage $PortDir -Recurse
+Set-Content -Encoding ASCII (J $PortDir "portable.flag") "Portable mode: settings, bookmarks and caches are stored in the 'data' folder next to OrbitPlayer.exe."
+[IO.Compression.ZipFile]::CreateFromDirectory($PortDir, $Zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+
+Write-Host "[7/7] installer"
+if ($SkipInstaller) { Write-Host "  skipped (-SkipInstaller)" }
+else {
+    if (-not $Iscc) {
+        $cands = @($env:ISCC, (J $Cache "inno-7.1.1" "ISCC.exe"),
+                   (J ${env:ProgramFiles(x86)} "Inno Setup 7" "ISCC.exe"), (J $env:ProgramFiles "Inno Setup 7" "ISCC.exe"),
+                   (J ${env:ProgramFiles(x86)} "Inno Setup 6" "ISCC.exe"), (J $env:LOCALAPPDATA "Programs" "Inno Setup 7" "ISCC.exe"),
+                   (J $env:LOCALAPPDATA "Programs" "Inno Setup 6" "ISCC.exe"))
+        $Iscc = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    }
+    if (-not $Iscc) { throw "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6.3+ or pass -Iscc, or use -SkipInstaller." }
+    & $Iscc /Qp "/DAppVersion=$Version" "/DNumVersion=$NumVer" "/DStageDir=$Stage" "/DOutDir=$Out" "/DLegacyDataDirName=$LegacyDataFolder" "/DIconFile=$Icon" "/DDataDirName=$DataFolder" "/DAppMutexName=$MutexName" @(if ($TestBuild) { "/DTestBuild=1" }) (J $Pkg "installer.iss")
+    if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+}
+
+$built = @($Zip) + @(if (Test-Path $Setup) { $Setup })
+$sumLines = foreach ($f in $built) { "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
+Set-Content -Encoding ASCII $Sums $sumLines
+Write-Host "== done =="
+foreach ($f in $built) { Write-Host ("  {0,-30} {1,7:N1} MB" -f (Split-Path $f -Leaf), ((Get-Item $f).Length / 1MB)) }
