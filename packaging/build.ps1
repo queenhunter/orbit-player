@@ -266,7 +266,18 @@ if ($launcherExit -ne 0) { throw "launcher build failed" }
 Write-Host "[4/7] licences and documentation"
 Copy-Item (J $Pkg "licenses" "*") (J $Stage "licenses")
 Copy-Item (J $Pkg "THIRD_PARTY_NOTICES.md") (J $Stage "THIRD_PARTY_NOTICES.txt")
-Copy-Item (J $Root "docs" "USER_GUIDE.md") (J $Stage "README.txt")
+# README.txt is the user guide without its screenshot lines: docs\images is not packaged, so each standalone
+# Markdown image line (and the blank line after it) is dropped. Captions and all other text are kept byte for byte.
+$GuideSrc   = J $Root "docs" "USER_GUIDE.md"
+$GuideBytes = [IO.File]::ReadAllBytes($GuideSrc)
+$GuideBom   = $GuideBytes.Length -ge 3 -and $GuideBytes[0] -eq 0xEF -and $GuideBytes[1] -eq 0xBB -and $GuideBytes[2] -eq 0xBF
+$GuideText  = [IO.File]::ReadAllText($GuideSrc)
+$ImageLine  = '(?m)^[ \t]*!\[[^\]\r\n]*\]\([^)\r\n]*\)[ \t]*\r?\n(?:[ \t]*\r?\n)?'
+$ImageCount = ([regex]::Matches($GuideText, $ImageLine)).Count
+$ReadmeText = [regex]::Replace($GuideText, $ImageLine, '')
+if ($ReadmeText -match '!\[|\]\(images/') { throw "README.txt still contains a Markdown image reference" }
+[IO.File]::WriteAllText((J $Stage "README.txt"), $ReadmeText, (New-Object System.Text.UTF8Encoding $GuideBom))
+Write-Host ("  README.txt: user guide with {0} screenshot lines removed" -f $ImageCount)
 if (Test-Path (J $Root "LICENSE")) { Copy-Item (J $Root "LICENSE") (J $Stage "LICENSE.txt") }
 else { Write-Warning "No project LICENSE file yet - a GPL-compatible licence must be chosen before any public release." }
 

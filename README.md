@@ -15,6 +15,7 @@ with native playback in [mpv](https://mpv.io/).
 
 - [About](#about)
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Download and installation](#download-and-installation)
 - [Initial setup](#initial-setup)
 - [How to use](#how-to-use)
@@ -44,7 +45,7 @@ downloaded first, and no extra streaming server or cloud service is involved.
 
 | Area | What it does |
 |---|---|
-| Homepage | Poster rows built from the gateway, including recently uploaded titles, recently added movies, popular movies (IMDb Top 250), 1080p and 720p movies, Dual Audio, TV series and anime, plus **Continue Watching** and **Bookmarks**. |
+| Homepage | A library layout built from the gateway: a sidebar with **Home**, **Movies**, **TV Series** and **Anime**, filters for quality (4K, 1080p, 720p), audio (Dual Audio, Bengali, English) and type (Movies, Series), and a large poster grid that opens on recently added titles and can be sorted by Recent, A-Z or Year (Ctrl+S). The bar at the foot of the sidebar holds search, **Continue Watching**, **Bookmarks**, the **Gateway** folders and Settings. Ctrl+O switches to the earlier row-style homepage (recently uploaded, IMDb Top 250, 1080p, 720p, Dual Audio and more). |
 | Movies, TV series and anime | Sorted using the gateway's category folders. Series and anime open to their seasons and episodes. |
 | Quality grouping | 1080p and 720p releases of the same movie share one card. Choose the version with `q` or the quality button in the details panel. |
 | Search | Global search across the player's local index of the gateway. Press `/` or simply start typing. |
@@ -64,6 +65,41 @@ downloaded first, and no extra streaming server or cloud service is involved.
 - Support for other server types, such as plain HTTP folder listings and FTP, with a separate catalogue for each gateway.
 - A small built-in starter index so the homepage is not empty while the first index is built.
 - Android phone and Android TV versions.
+
+## Screenshots
+
+The numbered badges mark the parts described in each caption. Server paths and audio-track names are blurred.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/01-library-home.png" alt="Library homepage"><br><b>Library homepage</b>: (1) Browse, (2) filters, (3) library bar, (4) the Home view with recently added titles.</td>
+<td width="50%"><img src="docs/images/02-movies-view.png" alt="Movies view"><br><b>Movies</b>: (1) the selected section, (2) title count and sort order.</td>
+</tr>
+<tr>
+<td><img src="docs/images/03-quality-filter.png" alt="Quality filter"><br><b>Quality filter</b>: (1) 1080p turned on, (2) the count narrows to matching titles.</td>
+<td><img src="docs/images/04-movie-details.png" alt="Details panel"><br><b>Details panel</b> (<code>i</code>): (1) rating, Dual Audio badge and genres, (2) Play, (3) Bookmark, (4) quality (<code>q</code>).</td>
+</tr>
+<tr>
+<td><img src="docs/images/05-search.png" alt="Search"><br><b>Search</b>: (1) search box, (2) match count (F2 shows hidden releases), (3) a result.</td>
+<td><img src="docs/images/06-gateway-folders.png" alt="Gateway folders"><br><b>Gateway folders</b>: (1) breadcrumb with Back arrow, (2) a server folder, (3) the Gateway button, (4) item count.</td>
+</tr>
+<tr>
+<td><img src="docs/images/07-gateway-movie-folder.png" alt="Gateway movie folder"><br><b>A gateway movie folder</b>: (1) folder name with Back arrow, (2) breadcrumb, (3) a movie with quality and year, (4) item count.</td>
+<td><img src="docs/images/08-playback.png" alt="Playback"><br><b>Playback</b>: (1) <b>Library</b> returns to the library, (2) the title being played.</td>
+</tr>
+<tr>
+<td><img src="docs/images/09-control-bar.png" alt="Control bar"><br><b>Control bar</b>: (1) play/pause, (2) menu, (3) subtitles, (4) audio tracks, (5) quality, (6) speed, (7-9) shuffle and loop, (10-12) previous, playlist and next, (13) fullscreen, (14, 15) elapsed and remaining time.</td>
+<td><img src="docs/images/10-audio-tracks.png" alt="Audio tracks"><br><b>Audio tracks</b>: (1) the current track, (2) the other tracks in the file.</td>
+</tr>
+<tr>
+<td><img src="docs/images/11-subtitles.png" alt="Subtitles"><br><b>Subtitles</b>: (1) load an external subtitle file, (2) the selected track, (3) the subtitle on screen.</td>
+<td><img src="docs/images/12-continue-watching.png" alt="Continue Watching"><br><b>Continue Watching</b>: (1) the Continue Watching button, (2) an unfinished title, which resumes where you left off.</td>
+</tr>
+<tr>
+<td><img src="docs/images/13-bookmarks.png" alt="Bookmarks"><br><b>Bookmarks</b>: (1) the Bookmarks button (Ctrl+M), (2) bookmarked titles.</td>
+<td></td>
+</tr>
+</table>
 
 ## Download and installation
 
@@ -160,12 +196,15 @@ installation and its `%APPDATA%\mpv` settings are never loaded or changed.
 
 ### Homepage and library
 
-Use the arrow keys or the mouse to move between cards and rows, and **Enter** or a click to open a title.
+Use the arrow keys or the mouse to move between cards, and **Enter** to open a title. With the mouse, the first
+click on a homepage card shows its details panel and a second click opens it; in folders, search and bookmarks a
+single click opens the item.
 
 | Key | Action |
 |---|---|
 | Arrow keys / mouse wheel | Move the selection |
-| Enter / click | Play a movie, or open a series, folder or file |
+| Enter | Play a movie, or open a series, folder or file |
+| Click | Homepage: show the details panel, click the same card again to open it. Folders, search and bookmarks: open the item |
 | `i` | Show or hide the details panel |
 | `q` | Switch quality (for example 1080p / 720p) |
 | `b` or Ctrl+B | Bookmark the selected item |
@@ -177,7 +216,7 @@ Use the arrow keys or the mouse to move between cards and rows, and **Enter** or
 | Esc | Leave fullscreen, or close the details panel |
 
 In the folder browser and search results you can also use **Tab** to switch focus, **Ctrl+G** to switch
-between the poster grid and the list, and **F2** to show all releases.
+between the poster grid and the list (in the list, double-click a row to open it), and **F2** to show all releases.
 
 ### Search
 
@@ -189,7 +228,7 @@ appear only for parts of the gateway that have already been indexed.
 - **Movies:** select a card and press **Enter**, or open the details panel with `i` and choose **Play**.
   If the movie exists in more than one quality, choose the version with `q` first.
 - **Series and anime:** open the card to see its seasons and episodes, then select an episode.
-- **Gateway folders:** click **Gateway** at the top of the homepage to browse the gateway's original folders.
+- **Gateway folders:** click **Gateway** at the foot of the sidebar, or press **Ctrl+G** on the homepage, to browse the gateway's original folders.
 
 ### Playback controls
 

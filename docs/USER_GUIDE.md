@@ -110,12 +110,40 @@ of the sidebar opens the original server folders in the same style (same sidebar
 breadcrumb and a Back arrow; the server's own artwork is shown where a folder has one. Search uses the same
 layout. Ctrl+O switches to the previous row-style homepage and back.
 
+![Library homepage](images/01-library-home.png)
+
+Library homepage: (1) Browse, (2) filters, (3) library bar, (4) the Home view with recently added titles.
+
+![Movies view](images/02-movies-view.png)
+
+Movies: (1) the selected section, (2) title count and sort order (Ctrl+S).
+
+![Quality filter](images/03-quality-filter.png)
+
+Quality filter: (1) 1080p turned on, (2) the count narrows to matching titles.
+
+![Gateway folders](images/06-gateway-folders.png)
+
+Gateway folders: (1) breadcrumb with Back arrow, (2) a server folder, (3) the Gateway entry, (4) item count.
+
+![Gateway movie folder](images/07-gateway-movie-folder.png)
+
+A gateway movie folder: (1) folder name with Back arrow, (2) breadcrumb, (3) a movie with quality and year,
+(4) item count.
+
+![Search](images/05-search.png)
+
+Search: (1) search box, (2) match count (F2 shows hidden releases), (3) a result.
+
 Library (homepage, folders, search):
 
 | Key | Action |
 |---|---|
 | Arrow keys / mouse | Move the selection |
-| Enter / double-click | Open a folder, title or file |
+| Enter | Open a folder, title or file |
+| Click | Homepage: show the details panel, click the same card again to open it. Folders, search and bookmarks: open the item. List view (Ctrl+G): double-click a row |
+| `i` | Show or hide the details panel |
+| `q` | Switch quality (for example 1080p / 720p) |
 | Backspace | Back |
 | `/` | Search |
 | Tab | Switch focus between the sidebar and the posters |
@@ -128,6 +156,18 @@ Library (homepage, folders, search):
 | Ctrl+R | Refresh posters (each title at most once per 10 minutes; not while TMDB is paused) |
 | F2 | Show all releases |
 
+![Details panel](images/04-movie-details.png)
+
+Details panel (`i`): (1) rating, Dual Audio badge and genres, (2) Play, (3) Bookmark, (4) quality (`q`).
+
+![Continue Watching](images/12-continue-watching.png)
+
+Continue Watching: (1) the Continue Watching button, (2) an unfinished title, which resumes where you left off.
+
+![Bookmarks](images/13-bookmarks.png)
+
+Bookmarks: (1) the Bookmarks button (Ctrl+M), (2) bookmarked titles.
+
 Playback:
 
 | Key | Action |
@@ -137,13 +177,30 @@ Playback:
 | Shift+Left / Shift+Right | Seek 30 s |
 | Up / Down | Volume |
 | Enter or F | Toggle fullscreen |
-| Esc | Leave fullscreen |
+| Esc | Leave fullscreen; when not in fullscreen, return to the library |
 | M | Mute |
 | Backspace | Stop and return to the library |
 | `g` | Show / hide the library overlay |
 
+![Playback](images/08-playback.png)
+
+Playback: (1) Library returns to the library, (2) the title being played.
+
 Subtitles, audio tracks, speed and quality are in the uosc control bar at the
 bottom of the video.
+
+![Control bar](images/09-control-bar.png)
+
+Control bar: (1) play/pause, (2) menu, (3) subtitles, (4) audio tracks, (5) quality, (6) speed, (7-9) shuffle
+and loop, (10-12) previous, playlist and next, (13) fullscreen, (14, 15) elapsed and remaining time.
+
+![Audio tracks](images/10-audio-tracks.png)
+
+Audio tracks: (1) the current track, (2) the other tracks in the file. Track names are blurred.
+
+![Subtitles](images/11-subtitles.png)
+
+Subtitles: (1) load an external subtitle file, (2) the selected track, (3) the subtitle on screen.
 
 ## Troubleshooting
 
