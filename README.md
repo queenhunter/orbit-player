@@ -284,7 +284,7 @@ Other devices and platforms, including Windows on ARM, have not been tested.
 
 | Component | Role | Licence |
 |---|---|---|
-| [mpv](https://mpv.io/) ([source](https://github.com/mpv-player/mpv)) | Media player engine; Windows build by [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) | GPL-2.0-or-later (distributed under the GNU GPL) |
+| [mpv](https://mpv.io/) ([source](https://github.com/mpv-player/mpv)) | Media player engine; built for Orbit Player with the [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) recipe (corresponding source published with each release) | GPL-3.0-or-later as distributed (mpv itself is GPL-2.0-or-later; the bundled FFmpeg is built with `--enable-version3`) |
 | [uosc](https://github.com/tomasklaen/uosc) | On-screen controls | LGPL-2.1 |
 | [thumbfast](https://github.com/po5/thumbfast) | Seek-bar thumbnails | MPL-2.0 |
 | [Node.js](https://nodejs.org/) | Runtime for the catalogue helper workers | MIT |
@@ -312,13 +312,12 @@ GitHub: [https://github.com/queenhunter/orbit-player](https://github.com/queenhu
 
 ## Licensing
 
-- **Project licence:** not chosen yet. Until a `LICENSE` file is added to this repository, no licence is
-  granted for the project's own code.
+- **Project licence:** Orbit Player is licensed under the GNU General Public License, version 3 or (at your
+  option) any later version (GPL-3.0-or-later). See [`LICENSE`](LICENSE).
 - **Bundled components** keep their own licences (see the table above). mpv is distributed under the GNU GPL.
-- **Open source-distribution requirements:** before a public binary release, the corresponding source for the
-  bundled GPL binaries (mpv and its statically linked libraries) must be provided with the release or through a
-  written offer, and the FFmpeg build configuration still has to be confirmed. See
-  [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md) for the current status.
+- **Corresponding source:** the complete corresponding source of the bundled `mpv.exe` (mpv, FFmpeg and every
+  statically linked library, with the build recipe and scripts) is published as a source archive on the same
+  release page as the packages. See [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md).
 
 ## Troubleshooting
 
@@ -352,7 +351,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0
   [GitHub Issues](https://github.com/queenhunter/orbit-player/issues). Include the version shown in
   **About**, your Windows version, the steps to reproduce the problem and, if possible, the relevant log lines.
   Remove your gateway address and any credentials before posting, and never attach `config.json`.
-- **Contributions:** pull requests are built automatically by the repository's GitHub Actions workflow. Until a
-  project licence has been chosen, please open an issue to discuss a change before starting work on it.
+- **Contributions:** pull requests are built automatically by the repository's GitHub Actions workflow.
+  Contributions are accepted under GPL-3.0-or-later. For larger changes, please open an issue first.
 
 There is no other official support channel.

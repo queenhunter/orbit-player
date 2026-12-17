@@ -25,10 +25,10 @@
   },
   "licence": {
     "heading": "Licence",
-    "projectLicence": null,
+    "projectLicence": "GPL-3.0-or-later (see LICENSE.txt)",
     "projectLicencePending": "The project licence has not been chosen yet.",
     "components": [
-      { "name": "mpv", "role": "media player engine", "licence": "GPL-2.0-or-later; this build is distributed under the GNU GPL" },
+      { "name": "mpv", "role": "media player engine", "licence": "GPL-3.0-or-later as distributed (mpv is GPL-2.0-or-later; its FFmpeg is built with --enable-version3)" },
       { "name": "uosc", "role": "on-screen controls", "licence": "LGPL-2.1" },
       { "name": "thumbfast", "role": "seek-bar thumbnails", "licence": "MPL-2.0" },
       { "name": "Node.js", "role": "catalog helper runtime", "licence": "MIT" },

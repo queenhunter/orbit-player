@@ -76,7 +76,7 @@ be released.
 ```
 OrbitPlayer.exe          launcher (setup dialog, data location, process lifetime)
 README.txt, THIRD_PARTY_NOTICES.txt, licenses\
-app\mpv\                   mpv.exe, mpv.com (shinchiro build)
+app\mpv\                   mpv.exe, mpv.com (self-built with the shinchiro recipe)
 app\node\                  node.exe
 app\dhakaflix\             dhakaflix.lua, helper workers (*.mjs), img2bgra.exe
 app\config\                mpv config dir: mpv.conf, input.conf, uosc, thumbfast
@@ -88,6 +88,11 @@ portable.flag              portable zip only
 Change its URL, file name and SHA-256 in `$Pins` in `packaging\build.ps1`,
 update `packaging\THIRD_PARTY_NOTICES.md` and the matching text in
 `packaging\licenses`, then rebuild and retest.
+
+The mpv archive has no download URL: it is built locally from the shinchiro recipe
+and published, with its corresponding-source archive, on the release page. Copy
+`mpv-x86_64-20261217-git-af46702b05.7z` into `packaging\.cache` before building;
+the build checks its SHA-256. Any new mpv build needs a new source archive.
 
 ## GitHub Actions
 
@@ -109,8 +114,8 @@ closes or crashes. Each test counts requests on both the fake server and the wor
    setup, playback, upgrade from the previous version, uninstall with Keep and
    with Delete; portable extract/run/delete). Never release a `-TestBuild` or
    `-NoBuiltinTmdb` package.
-3. The corresponding source for the bundled GPL binaries is available (see
-   THIRD_PARTY_NOTICES); attaching the mpv and shinchiro source archives to the release is the safest option.
+3. The mpv binary archive and its corresponding-source archive
+   (`orbit-mpv-<date>-<commit>-source.tar.xz`, see THIRD_PARTY_NOTICES) are attached to the release.
 4. `SHA256SUMS.txt` is published with the packages.
 5. The build log shows "built-in TMDB credentials verified", and posters and
    details work on a fresh installation without entering any credentials.

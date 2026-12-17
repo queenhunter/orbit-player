@@ -7,8 +7,11 @@
   Every third-party download is pinned by URL and SHA-256 and cached in
   packaging\.cache. Nothing personal is packaged as text (no gateway address,
   TMDB credentials, cookies or local paths); a leak scan fails the build if any
-  are found in the staged files. The built-in TMDB credentials and the optional
-  default gateway are compiled into the launcher in obfuscated form only.
+  are found in the staged files. The built-in TMDB credentials are compiled into
+  the launcher in obfuscated form only. A default gateway is compiled in
+  (obfuscated) only by -TestBuild; release builds never contain one.
+  Existing artifacts in the output folder are never overwritten or deleted: the
+  build stops, unless -ArchiveExisting moves them to out\archive\<time>\ first.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0
 #>
@@ -19,7 +22,14 @@ param(
     [string]$Iscc = "",
     [string]$CacheDir = "",
     [switch]$NoBuiltinTmdb,
-    [switch]$TestBuild
+    # -TestBuild: test-only package (see below). Only a test build may compile in a default gateway.
+    [switch]$TestBuild,
+    # -NoDefaultGateway: compile no default gateway. Always in effect for release builds (forced below); with
+    # -TestBuild it produces a test package without one.
+    [switch]$NoDefaultGateway,
+    # -ArchiveExisting: move existing artifacts in the output folder to out\archive\<time>\ (with a SHA-256 list)
+    # instead of stopping. Nothing is deleted or overwritten either way.
+    [switch]$ArchiveExisting
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +37,57 @@ $ProgressPreference = "SilentlyContinue"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function J { [IO.Path]::Combine([string[]]$args) }
+
+function Read-GatewaySecretFile([string]$Path) {
+    # DEFAULT_GATEWAY_URL from the gitignored secrets file, or "" when absent. The value is never printed.
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return "" }
+    $v = ""
+    foreach ($l in Get-Content -LiteralPath $Path) {
+        if ($l -match '^\s*DEFAULT_GATEWAY_URL\s*=\s*(.*?)\s*$') { $v = $Matches[1].Trim('"', "'") }
+    }
+    return $v
+}
+function Get-GatewayLeakValues([string[]]$Candidates) {
+    # Every form of a private gateway that must not appear in plain text: the URL without a trailing slash, its
+    # host:port and its bare host. Only compared by the leak scan, never printed.
+    $vals = New-Object System.Collections.Generic.List[string]
+    foreach ($g in $Candidates) {
+        if (-not $g) { continue }
+        $g = $g.Trim().Trim('"', "'")
+        $hostPart = ($g -replace '^[A-Za-z][A-Za-z0-9+.-]*://', '') -replace '[/?#].*$', ''
+        $hostOnly = $hostPart -replace ':\d+$', ''
+        foreach ($v in @($g.TrimEnd('/'), $hostPart, $hostOnly)) { if ($v.Length -ge 4 -and -not $vals.Contains($v)) { $vals.Add($v) } }
+    }
+    return $vals.ToArray()
+}
+function Protect-ExistingArtifacts([string[]]$Paths, [string]$OutDir, [bool]$Archive) {
+    # Existing artifacts are never overwritten or deleted silently (an earlier release candidate was lost that way).
+    # Without -ArchiveExisting the build stops and changes nothing; with it the files are moved, not deleted, to
+    # <out>\archive\<time>\ together with their SHA-256 values, and the move is verified.
+    $existing = @($Paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+    if ($existing.Count -eq 0) { return $null }
+    $hashes = @{}
+    $info = foreach ($f in $existing) {
+        $hashes[$f] = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+        "{0}  {1}  {2}" -f $hashes[$f].ToLower(), (Get-Item -LiteralPath $f).Length, (Split-Path $f -Leaf)
+    }
+    if (-not $Archive) {
+        $info | ForEach-Object { Write-Host "  exists: $_" }
+        throw "Existing artifacts in $OutDir would be overwritten. Move them away or pass -ArchiveExisting. Nothing was changed."
+    }
+    $arch = [IO.Path]::Combine($OutDir, "archive", (Get-Date -Format "yyyyMMdd-HHmmss"))
+    if (Test-Path -LiteralPath $arch) { throw "Archive folder already exists: $arch. Nothing was changed." }
+    New-Item -ItemType Directory -Force $arch | Out-Null
+    Set-Content -LiteralPath ([IO.Path]::Combine($arch, "ARCHIVED-SHA256.txt")) -Value $info -Encoding ASCII
+    foreach ($f in $existing) {
+        $dst = [IO.Path]::Combine($arch, (Split-Path $f -Leaf))
+        Move-Item -LiteralPath $f -Destination $dst
+        if ((Test-Path -LiteralPath $f) -or -not (Test-Path -LiteralPath $dst) -or
+            (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne $hashes[$f]) { throw "Archiving failed for $f" }
+    }
+    Write-Host "  archived $($existing.Count) existing artifact(s) to $arch"
+    return $arch
+}
 
 $Pkg   = $PSScriptRoot
 $Root  = Split-Path $Pkg -Parent
@@ -49,9 +110,12 @@ if (-not $NumVer) { throw "Invalid -Version '$Version' (expected e.g. 0.1.0 or 0
 
 # ---- pinned third-party components ------------------------------------------
 $Pins = [ordered]@{
-    mpv       = @{ File = "mpv-x86_64-20261210-git-afd386480c.7z"
-                   Url  = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z"
-                   Sha  = "F91B579ECBBF620C7DCD4DE100E5A79589FB5EA224E9D2E95C78C792D5EEA63A" }
+    # mpv built for Orbit Player from the shinchiro/mpv-winbuild-cmake recipe (commit 75033c1e), see
+    # THIRD_PARTY_NOTICES. No download URL: this archive and its corresponding source are published with each
+    # release; copy the archive into the cache folder before building.
+    mpv       = @{ File = "mpv-x86_64-20261217-git-af46702b05.7z"
+                   Url  = ""
+                   Sha  = "FFA42ED903A77D7886130FF1D1F72FE7DDD701E49B51C460996C06BD620871D8" }
     node      = @{ File = "node-v26.15.0-win-x64.zip"
                    Url  = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip"
                    Sha  = "879421A4C4FC4C77A55C8E12AC1E1DADB3C4D4A52292D89D86A853468BA97F53" }
@@ -72,6 +136,7 @@ $UoscControls = "play-pause,menu,gap,<video,audio>subtitles,<has_many_audio>audi
 function Get-Pinned($p) {
     $dest = J $Cache $p.File
     if (-not (Test-Path $dest)) {
+        if (-not $p.Url) { throw "$($p.File) is not in $Cache and has no download URL. Copy it there from the release assets (see docs/BUILDING.md)." }
         Write-Host "  downloading $($p.Url)"
         & curl.exe -fsSL --retry 3 -o "$dest.part" $p.Url
         if ($LASTEXITCODE -ne 0) { throw "download failed: $($p.Url)" }
@@ -87,7 +152,7 @@ New-Item -ItemType Directory -Force $Cache, $Out | Out-Null
 $Zip   = J $Out "OrbitPlayer-Portable.zip"
 $Setup = J $Out "OrbitPlayer-Setup.exe"
 $Sums  = J $Out "SHA256SUMS.txt"
-foreach ($f in $Zip, $Setup, $Sums) { if (Test-Path $f) { Remove-Item $f -Force } }
+$ArchivedTo = Protect-ExistingArtifacts @($Zip, $Setup, $Sums) $Out ([bool]$ArchiveExisting)
 
 Write-Host "[1/7] third-party components (pinned)"
 $F = @{}
@@ -99,7 +164,7 @@ foreach ($d in (J $App "mpv" "mpv"), (J $App "node"), (J $App "dhakaflix" "scrip
     New-Item -ItemType Directory -Force $d | Out-Null
 }
 
-# mpv (shinchiro build). d3dcompiler_43.dll is deliberately not shipped: Windows 10/11 include d3dcompiler_47.
+# mpv (self-built with the shinchiro recipe). No d3dcompiler DLL is shipped: Windows 10/11 include d3dcompiler_47.
 $mx = J $Work "mpv-extract"
 New-Item -ItemType Directory -Force $mx | Out-Null
 $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
@@ -198,19 +263,27 @@ function Obf([string]$s, [byte[]]$k) {
     if ($o) { ($o | ForEach-Object { $_.ToString() }) -join ',' } else { '' }
 }
 $ObfKey = New-Object byte[] 32
-# ---- default gateway (pre-filled on the first-run screen) -----------------------
-# Optional. Read from DFX_DEFAULT_GATEWAY_URL (CI secret) or the gitignored packaging\secrets\gateway.local.env
-# (DEFAULT_GATEWAY_URL=http://...). Like the TMDB values it is compiled into the launcher obfuscated and never
-# stored in the source tree or a packaged text file. Obfuscation is not secrecy: the address can be recovered
-# from the package. Users can change it on the first-run screen and in Settings.
-$DefaultGateway = ([string]$env:DFX_DEFAULT_GATEWAY_URL).Trim()
-$GatewaySource = "environment"
+# ---- default gateway (pre-filled on the first-run screen; test builds only) ----------
+# Release builds (no -TestBuild) never compile in a gateway: -NoDefaultGateway is forced. A test build takes it
+# from DFX_DEFAULT_GATEWAY_URL or, if that is empty, the gitignored packaging\secrets\gateway.local.env
+# (DEFAULT_GATEWAY_URL=http://...), unless -NoDefaultGateway is given, and compiles it into the launcher
+# obfuscated. Obfuscation is not secrecy: the address can be recovered from a test package, so test packages
+# must never be distributed. In every build the leak scan (step 5) checks the address from both sources,
+# whether or not it is compiled in, and never prints it. Users set their gateway on the first-run screen.
 $GatewaySecretFile = J $Pkg "secrets" "gateway.local.env"
-if (-not $DefaultGateway -and (Test-Path $GatewaySecretFile)) {
-    foreach ($l in Get-Content $GatewaySecretFile) {
-        if ($l -match '^\s*DEFAULT_GATEWAY_URL\s*=\s*(.*?)\s*$') { $DefaultGateway = $Matches[1].Trim('"', "'") }
-    }
-    $GatewaySource = "packaging\secrets\gateway.local.env"
+$EnvGateway    = ([string]$env:DFX_DEFAULT_GATEWAY_URL).Trim()
+$SecretGateway = Read-GatewaySecretFile $GatewaySecretFile
+if (-not $TestBuild -and -not $NoDefaultGateway) {
+    $NoDefaultGateway = $true
+    Write-Host "  release build: no default gateway is compiled in"
+} elseif ($NoDefaultGateway) {
+    Write-Host "  -NoDefaultGateway: no default gateway is compiled in"
+}
+$DefaultGateway = ""
+$GatewaySource = ""
+if (-not $NoDefaultGateway) {
+    if ($EnvGateway) { $DefaultGateway = $EnvGateway; $GatewaySource = "environment" }
+    elseif ($SecretGateway) { $DefaultGateway = $SecretGateway; $GatewaySource = "packaging\secrets\gateway.local.env" }
 }
 if ($DefaultGateway) {
     if ($DefaultGateway -notmatch '^https?://[^\s/]+') { throw "DEFAULT_GATEWAY_URL must be an http:// or https:// address." }
@@ -219,6 +292,8 @@ if ($DefaultGateway) {
 } else {
     Write-Warning "No default gateway (DEFAULT_GATEWAY_URL): the first-run screen starts with an empty Gateway URL field."
 }
+# Leak-scan values for step 5: every known form of the private gateway from both sources, compiled in or not.
+$LeakGateways = @(Get-GatewayLeakValues @($EnvGateway, $SecretGateway, $DefaultGateway))
 [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($ObfKey)
 New-Item -ItemType Directory -Force $Work | Out-Null
 $BuiltinCs = J $Work "BuiltinTmdb.g.cs"
@@ -313,19 +388,27 @@ foreach ($file in Get-ChildItem $Stage -Recurse -File) {
     $rel = $file.FullName.Substring($Stage.Length)
     foreach ($p in $patterns) { if ($t -match $p) { $bad.Add("$rel matches $p") } }
     foreach ($s in $secrets) { if ($t.Contains($s)) { $bad.Add("$rel contains a local TMDB credential") } }
+    foreach ($g in $LeakGateways) { if ($t.IndexOf($g, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $bad.Add("$rel contains the private gateway address") } }
 }
-# The built-in credentials are compiled in obfuscated form; no binary we build may carry them as plain text.
+# The built-in credentials (and a test build's gateway) are compiled in obfuscated form; no binary we build may
+# carry them as plain text (ASCII or UTF-16).
 $latin = [Text.Encoding]::GetEncoding(28591)
 foreach ($file in @(Get-ChildItem $Stage -File -Filter *.exe) + @(Get-ChildItem (J $App "dhakaflix") -Recurse -File -Filter *.exe)) {
     $t = $latin.GetString([IO.File]::ReadAllBytes($file.FullName))
     foreach ($s in $secrets) {
         if ($t.Contains($s) -or $t.Contains($latin.GetString([Text.Encoding]::Unicode.GetBytes($s)))) { $bad.Add("$($file.Name) contains a TMDB credential in plain text") }
     }
-    if ($DefaultGateway -and ($t.Contains($DefaultGateway) -or $t.Contains($latin.GetString([Text.Encoding]::Unicode.GetBytes($DefaultGateway))))) { $bad.Add("$($file.Name) contains the default gateway in plain text") }
+    foreach ($g in $LeakGateways) {
+        $g16 = $latin.GetString([Text.Encoding]::Unicode.GetBytes($g))
+        if ($t.IndexOf($g, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $t.IndexOf($g16, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $bad.Add("$($file.Name) contains the private gateway address in plain text")
+        }
+    }
 }
 if (Test-Path $BuiltinCs) { $bad.Add("the generated BuiltinTmdb.g.cs was not removed") }
 if ($bad.Count -gt 0) { $bad | ForEach-Object { Write-Host "  LEAK: $_" -ForegroundColor Red }; throw "Private data found in staged files." }
-Write-Host ("  clean ({0} credential values checked)" -f $secrets.Count)
+if ($LeakGateways.Count -eq 0) { Write-Warning "No private gateway value was available to check (DFX_DEFAULT_GATEWAY_URL and the secrets file are empty)." }
+Write-Host ("  clean ({0} credential values and {1} gateway values checked)" -f $secrets.Count, $LeakGateways.Count)
 
 Write-Host "[6/7] portable zip"
 $PortDir = J $Work "portable" "OrbitPlayer-Portable"
