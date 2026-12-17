@@ -17,6 +17,7 @@ with native playback in [mpv](https://mpv.io/).
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Download and installation](#download-and-installation)
+- [Working servers](#working-servers)
 - [Initial setup](#initial-setup)
 - [How to use](#how-to-use)
 - [System requirements](#system-requirements)
@@ -103,9 +104,9 @@ The numbered badges mark the parts described in each caption. Server paths and a
 
 ## Download and installation
 
-> **No release has been published yet.** Until one is available, the packages can be built from this
-> repository (see [Building from source](#building-from-source)). Published releases will appear on this
-> repository's Releases page.
+> **Download Orbit Player 1.0.0** from the [Releases page](https://github.com/queenhunter/orbit-player/releases).
+> Each release includes `SHA256SUMS.txt` for checking your download and the corresponding source of the
+> bundled mpv.
 
 There are two packages:
 
@@ -139,6 +140,21 @@ exe. To upgrade, replace everything except the `data` folder.
   Start Menu. You are asked whether to also delete your settings, bookmarks, history and caches. The default
   answer is **No**, which keeps them.
 - **Portable version:** close the player and delete the `OrbitPlayer-Portable` folder.
+
+## Working servers
+
+Orbit Player works with **h5ai media gateways**, the servers many users call "FTP servers"; the player
+connects to them over HTTP. This table lists gateways known to work with Orbit Player. It gives names only:
+enter your own gateway's address on the first-run screen or in Settings.
+
+| Server | Status | Developer test | Community verification |
+|---|---|---|---|
+| **SamOnline** | First working server | Passed: connected and tested successfully by the developer during the Orbit Player 1.0.0 release smoke test (connection test, homepage and catalogue, movie playback and seeking). | **Pending:** not yet confirmed by other users. |
+
+**Help verify a server.** If you use Orbit Player with an h5ai gateway, report whether it works by opening an
+issue on [GitHub Issues](https://github.com/queenhunter/orbit-player/issues) with the server name, the Orbit
+Player version and what you tested. Do not post the gateway address, credentials or your `config.json`.
+A server is added to this table, or its community verification updated, only after a user has confirmed it.
 
 ## Initial setup
 
@@ -272,7 +288,7 @@ the bundled components.
 | Operating system | Windows 10 version 1809 or later, or Windows 11, 64-bit (x64). This is the installer's minimum; development and testing were done on Windows 11 Pro. |
 | Network | Access to your h5ai gateway, which is usually only reachable on its own network. Internet access is needed for TMDB posters and details; the catalogue works without it. |
 | Included | mpv, Node.js, uosc and thumbfast are bundled. The launcher uses the .NET Framework 4.x that is part of Windows 10 and 11. |
-| Disk space | About 220 MB once installed or extracted (the portable ZIP is about 90 MB), plus the local cache. The cache grows with the gateway: about 150 MB, including a 120 MB search index, for a gateway with roughly 317,000 entries. |
+| Disk space | The portable version uses about 253 MB when extracted (the portable ZIP download is about 99 MB), plus the local cache. The cache grows with the gateway: about 150 MB, including a 120 MB search index, for a gateway with roughly 317,000 entries. |
 
 **Hardware decoding:** the player uses mpv's `hwdec=auto-safe` setting. It decodes on the graphics card when
 the card and driver support the video format, and otherwise falls back to software decoding, which uses more

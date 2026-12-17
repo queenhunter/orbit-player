@@ -1,7 +1,8 @@
 # Orbit Player 1.0.0 - Final readiness report
 
-Date: 2026-12-17. Version: **1.0.0**. Status: **built and smoke-tested; awaiting the owner's approval to commit and
-publish. Not committed, not pushed, not published, not distributed.**
+Date: 2026-12-17. Version: **1.0.0**. Status: **published** as the public GitHub release `v1.0.0`
+(https://github.com/queenhunter/orbit-player/releases/tag/v1.0.0, 2026-12-17 08:49 UTC). This report was updated
+after publication (documentation only); the release and its assets were not changed.
 
 All times are local (+06). All test logs and screenshots are kept in the local test area, outside the repository.
 
@@ -9,11 +10,13 @@ All times are local (+06). All test logs and screenshots are kept in the local t
 
 | Item | State |
 |---|---|
-| Commits | `b51e1a3` Docs: screenshot gallery and packaged user guide <- `45213fa` Orbit Player app <- `f033ca8` Initial commit |
-| Release changes (staged, not committed) | `LICENSE` (new), `README.md`, `docs/BUILDING.md`, `docs/LICENSING_AUDIT.md`, `packaging/THIRD_PARTY_NOTICES.md`, `packaging/build.ps1`, `shared/about/about.json`, `packaging/licenses/ziggy-dep-*.txt` (3, new), `packaging/licenses/uosc-icons-Material-Icons-Apache-2.0.txt` (new), this report (new) |
+| Release history | `7ec5173` Merge GitHub initial commit of queenhunter/orbit-player (parents `298ade1`, `8d4fa9a`) <- `298ade1` Release Orbit Player 1.0.0 <- `b51e1a3` Docs: screenshot gallery and packaged user guide <- `45213fa` Orbit Player app <- `f033ca8` Initial commit |
+| Release commit `298ade1` | `LICENSE` (new), `README.md`, `docs/BUILDING.md`, `docs/LICENSING_AUDIT.md`, `packaging/THIRD_PARTY_NOTICES.md`, `packaging/build.ps1`, `shared/about/about.json`, `packaging/licenses/ziggy-dep-*.txt` (3, new), `packaging/licenses/uosc-icons-Material-Icons-Apache-2.0.txt` (new), this report (new) |
+| Tag | `v1.0.0` on `7ec5173fe1595053693abde9ac99efbdacc0edd6`; the merge changed no project file (its tree is identical to `298ade1`) |
 | Untracked, intentionally excluded | `dhakaflix-mpv/launch-dhakaflix-mpv.bat` (development only), `docs/ORBIT_PLAYER_CURRENT_STATE_AUDIT.md` (stale) |
 | Upstream `mpv/` | Separate clone, `master` at `412645e6e2ce`, 0 changes, ignored by this repository |
-| Remote | `origin` = `queenhunter/samonline-mpv-player`; README credits link to `queenhunter/orbit-player`. **Mismatch, unchanged; must be resolved before publishing.** |
+| Repository | `origin` = `https://github.com/queenhunter/orbit-player` (public), matching the README and About links. It is a separate repository created on 2026-12-16 with an auto-generated initial commit (`8d4fa9a`, a 2-line README), which was merged with `--allow-unrelated-histories`, keeping both histories and the project's README unchanged; pushed without force. The earlier `samonline-mpv-player` repository is no longer reachable. |
+| Release | `v1.0.0`, full public release marked Latest, 4 assets (section 2 and section 3); each was downloaded again after publication and its SHA-256 matched |
 
 ## 2. Release artifacts (`packaging/out/`)
 
@@ -187,15 +190,15 @@ Migration from the previous product is therefore covered only by the earlier run
 2. t17/t22a/t22b not run on the new mpv binary; live playback and seeking on it are verified only by the smoke test.
 3. t21 incomplete, with the isolation limitation in section 8.3; migration from SamOnlineMPV is not tested on 1.0.0.
    Users upgrading should back up `%LOCALAPPDATA%\SamOnlineMPV` first.
-4. Repository name mismatch (`samonline-mpv-player` vs `orbit-player`): resolve before publishing.
-5. The corresponding source archive must be published with the release (section 3).
-6. No code signing: Windows SmartScreen warnings on download and first launch.
-7. TMDB credentials are obfuscated in the launcher, not secret (recoverable).
-8. The test build `0.3.0-test.1` and the local `Orbit Player Test` install contain the private gateway: never
+4. The corresponding source archive is published with the `v1.0.0` release (section 3); any future release that
+   contains this or another `mpv.exe` must publish its matching source archive too.
+5. No code signing: Windows SmartScreen warnings on download and first launch.
+6. TMDB credentials are obfuscated in the launcher, not secret (recoverable).
+7. The test build `0.3.0-test.1` and the local `Orbit Player Test` install contain the private gateway: never
    distribute.
-9. Two different builds carried the `1.0.0-rc.1` label; the original is lost. 1.0.0 is a separate, later build.
-10. Stale non-release files remain in `packaging/out/`; the gitignored secrets gateway file remains for test builds.
-11. Git reports LF-to-CRLF line-ending conversion for the changed files (no content effect).
+8. Two different builds carried the `1.0.0-rc.1` label; the original is lost. 1.0.0 is a separate, later build.
+9. Stale non-release files remain in `packaging/out/`; the gitignored secrets gateway file remains for test builds.
+10. Git reports LF-to-CRLF line-ending conversion for the changed files (no content effect).
 
 ## 10. Owner tests recommended
 
