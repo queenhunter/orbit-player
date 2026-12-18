@@ -1142,26 +1142,10 @@ async function resolveItemNow(item, w, h, force, allow) {
   let untried = false;
   let retryIn = OFFLINE_RETRY;
 
-  if (!info.skipTmdb) {
-    const t = await resolveTmdb(info, force, allow);
-    if (t.key && force && allow && pausedLeft() === 0) await refreshTitle(t.key);
-    if (t.key && index.titles[t.key]) {
-      index.items[url] = { kind: "tmdb", ref: t.key, checkedAt: nowMs() };
-      saveIndexSoon();
-      return;
-    }
-    offline = !!t.offline;
-    untried = !!t.untried;
-    if (t.retryIn) retryIn = t.retryIn;
-  }
-  const retryTmdbAt = offline ? nowMs() + retryIn : 0;
-  // tmdbUntried: TMDB was not asked (cache context); a later homepage or search context looks the title up
-  const pending = untried ? { tmdbUntried: true } : {};
-
   if (item.isImg) {
     const id = await ensureAsset(url);
     if (id) {
-      index.items[url] = { kind: "gateway", ref: id, mediaType: "image", title: item.title, year: null, checkedAt: nowMs(), retryTmdbAt };
+      index.items[url] = { kind: "gateway", ref: id, mediaType: "image", title: item.title, year: null, checkedAt: nowMs(), retryTmdbAt: 0 };
       saveIndexSoon();
       return;
     }
@@ -1182,12 +1166,27 @@ async function resolveItemNow(item, w, h, force, allow) {
       if (dims && dims.w > dims.h * 1.45 && candidates.length > 1) continue;
       index.items[url] = {
         kind: "gateway", ref: id, mediaType: item.isDir ? "folder" : info.mediaHint,
-        title: info.title || item.title, year: info.year || null, checkedAt: nowMs(), retryTmdbAt, ...pending,
+        title: info.title || item.title, year: info.year || null, checkedAt: nowMs(), retryTmdbAt: 0,
       };
       saveIndexSoon();
       return;
     }
   }
+
+  if (!info.skipTmdb) {
+    const t = await resolveTmdb(info, force, allow);
+    if (t.key && force && allow && pausedLeft() === 0) await refreshTitle(t.key);
+    if (t.key && index.titles[t.key]) {
+      index.items[url] = { kind: "tmdb", ref: t.key, checkedAt: nowMs() };
+      saveIndexSoon();
+      return;
+    }
+    offline = !!t.offline;
+    untried = !!t.untried;
+    if (t.retryIn) retryIn = t.retryIn;
+  }
+  const retryTmdbAt = offline ? nowMs() + retryIn : 0;
+  const pending = untried ? { tmdbUntried: true } : {};
 
   // A failed lookup (offline, HTTP 429, paused, search limit) is retried after retryIn instead of NONE_RECHECK.
   const checkedAt = offline ? nowMs() - NONE_RECHECK + retryIn : nowMs();
