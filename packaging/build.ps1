@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Builds the Orbit Player Windows packages:
     packaging\out\OrbitPlayer-Setup.exe     (Inno Setup installer)
@@ -13,11 +13,11 @@
   Existing artifacts in the output folder are never overwritten or deleted: the
   build stops, unless -ArchiveExisting moves them to out\archive\<time>\ first.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0
+  powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 1.1.0
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "1.1.0",
     [switch]$SkipInstaller,
     [string]$Iscc = "",
     [string]$CacheDir = "",
@@ -27,6 +27,10 @@ param(
     # -NoDefaultGateway: compile no default gateway. Always in effect for release builds (forced below); with
     # -TestBuild it produces a test package without one.
     [switch]$NoDefaultGateway,
+    # Optional isolated portable test slot. Requires -TestBuild -SkipInstaller.
+    [string]$TestSlot = "",
+    # Optional fresh staging directory name; useful for release builds when the default work tree must be preserved.
+    [string]$WorkSlot = "",
     # -ArchiveExisting: move existing artifacts in the output folder to out\archive\<time>\ (with a SHA-256 list)
     # instead of stopping. Nothing is deleted or overwritten either way.
     [switch]$ArchiveExisting
@@ -96,17 +100,27 @@ $Cache = if ($CacheDir) { $CacheDir } else { J $Pkg ".cache" }
 # -TestBuild: a test-only package with its own data folder (%LOCALAPPDATA%\OrbitPlayer-Test), AppId, mutex and name,
 # and DFX_TEST_GUARD=1, so it can never use the real data folder. Its output goes to packaging\out\testbuild.
 $Out   = if ($TestBuild) { J $Pkg "out" "testbuild" } else { J $Pkg "out" }
-$DataFolder = if ($TestBuild) { "OrbitPlayer-Test" } else { "OrbitPlayer" }
+$DataFolder = if ($TestBuild) { if ($TestSlot) { "OrbitPlayer-Test-$TestSlot" } else { "OrbitPlayer-Test" } } else { "OrbitPlayer" }
+$WorkerPort = 47821
+if ($TestSlot) {
+    $slotHash = 0
+    foreach ($ch in $TestSlot.ToCharArray()) { $slotHash = ($slotHash * 31 + [int]$ch) % 1000 }
+    $WorkerPort = 48000 + $slotHash
+}
 # Data folder of the previous product name: the launcher migrates it once (test builds: its -Test folder only)
 $LegacyDataFolder = if ($TestBuild) { "SamOnlineMPV-Test" } else { "SamOnlineMPV" }
 $MutexName  = "$DataFolder-Running"
 if ($TestBuild) { Write-Warning "-TestBuild: test-only package (data folder $DataFolder). Never release it." }
-$Work  = J $Out "work"
+$Work  = if ($TestSlot) { J $Out ("work-" + $TestSlot) } elseif ($WorkSlot) { J $Out ("work-" + $WorkSlot) } else { J $Out "work" }
 $Stage = J $Work "OrbitPlayer"
 $App   = J $Stage "app"
 
 $NumVer = [regex]::Match($Version, '^\d+\.\d+\.\d+').Value
 if (-not $NumVer) { throw "Invalid -Version '$Version' (expected e.g. 0.1.0 or 0.1.0-beta.1)" }
+if ($TestSlot -and (-not $TestBuild -or -not $SkipInstaller)) { throw "-TestSlot requires -TestBuild -SkipInstaller; it is for isolated portable runtime tests only." }
+if ($TestSlot -and $TestSlot -notmatch '^[A-Za-z0-9_-]{1,24}$') { throw "Invalid -TestSlot '$TestSlot' (use 1-24 letters, digits, '_' or '-')." }
+if ($WorkSlot -and $WorkSlot -notmatch '^[A-Za-z0-9_-]{1,24}$') { throw "Invalid -WorkSlot '$WorkSlot' (use 1-24 letters, digits, '_' or '-')." }
+if ($TestSlot -and $WorkSlot) { throw "Use either -TestSlot or -WorkSlot, not both." }
 
 # ---- pinned third-party components ------------------------------------------
 $Pins = [ordered]@{
@@ -128,6 +142,9 @@ $Pins = [ordered]@{
     thumbfast = @{ File = "thumbfast-330d25f.lua"
                    Url  = "https://raw.githubusercontent.com/po5/thumbfast/330d25ff55c749046051370a2afe5cd045e8f9fe/thumbfast.lua"
                    Sha  = "FF7CE48F324044AF84D3E351BDBA3B26507260D0057368E532175DB142B99D99" }
+    rcedit    = @{ File = "rcedit-x64-v2.0.0.exe"
+                   Url  = "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
+                   Sha  = "3E7801DB1A5EDBEC91B49A24A094AAD776CB4515488EA5A4CA2289C400EADE2A" }
 }
 
 # uosc options the DhakaFlix player was tested with (everything else = uosc defaults)
@@ -149,9 +166,9 @@ function Get-Pinned($p) {
 
 Write-Host "== Orbit Player $Version =="
 New-Item -ItemType Directory -Force $Cache, $Out | Out-Null
-$Zip   = J $Out "OrbitPlayer-Portable.zip"
+$Zip   = if ($TestSlot) { J $Out ("OrbitPlayer-Portable-" + $TestSlot + ".zip") } else { J $Out "OrbitPlayer-Portable.zip" }
 $Setup = J $Out "OrbitPlayer-Setup.exe"
-$Sums  = J $Out "SHA256SUMS.txt"
+$Sums  = if ($TestSlot) { J $Out ("SHA256SUMS-" + $TestSlot + ".txt") } else { J $Out "SHA256SUMS.txt" }
 $ArchivedTo = Protect-ExistingArtifacts @($Zip, $Setup, $Sums) $Out ([bool]$ArchiveExisting)
 
 Write-Host "[1/7] third-party components (pinned)"
@@ -159,7 +176,7 @@ $F = @{}
 foreach ($k in $Pins.Keys) { $F[$k] = Get-Pinned $Pins[$k] }
 
 Write-Host "[2/7] staging"
-if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
+if (Test-Path -LiteralPath $Work) { throw "Build workspace already exists: $Work. Choose a new -TestSlot so existing diagnostic and build files are preserved." }
 foreach ($d in (J $App "mpv" "mpv"), (J $App "node"), (J $App "dhakaflix" "scripts"), (J $App "config" "scripts"), (J $App "config" "script-opts"), (J $Stage "licenses")) {
     New-Item -ItemType Directory -Force $d | Out-Null
 }
@@ -189,6 +206,25 @@ if (-not (Test-Path (J $App "node" "node.exe"))) { throw "node.exe not found in 
 # uosc (unmodified; only its .conf options are set) and thumbfast (unmodified)
 $ux = J $Work "uosc-extract"
 [IO.Compression.ZipFile]::ExtractToDirectory($F.uosc, $ux)
+# Liquid Glow seekbar (Orbit Player V2): a build-time patch over the pinned, untouched uosc
+# archive -- the cached zip itself is never modified. Fails the build loudly if the patch no
+# longer applies (e.g. after bumping the pinned uosc version), rather than silently shipping
+# the stock timeline.
+$LiquidGlowPatch = J $Pkg "patches" "liquid-glow-timeline.patch"
+if (-not (Test-Path $LiquidGlowPatch)) { throw "missing $LiquidGlowPatch" }
+$UoscDir = J $ux "scripts" "uosc"
+$UoscPrefix = (& git -C $UoscDir rev-parse --show-prefix 2>$null | Out-String).Trim().TrimEnd('/')
+if ($LASTEXITCODE -ne 0 -or -not $UoscPrefix -or -not (Test-Path -LiteralPath (J $UoscDir "elements" "Timeline.lua"))) {
+    throw "Could not resolve the extracted uosc path inside the Git worktree."
+}
+# `git -C $UoscDir apply` resolves patch paths from the repository root, not this directory. Without
+# --directory Git silently skips elements/Timeline.lua (exit 0) because that path is absent at repo root.
+git -C $Root apply "--directory=$UoscPrefix" --verbose $LiquidGlowPatch
+if ($LASTEXITCODE -ne 0) { throw "Liquid Glow patch failed to apply to the pinned uosc archive -- review $LiquidGlowPatch" }
+$Timeline = J $ux "scripts" "uosc" "elements" "Timeline.lua"
+if (-not (Test-Path -LiteralPath $Timeline) -or -not ([IO.File]::ReadAllText($Timeline).Contains("draw_playhead"))) {
+    throw "Liquid Glow patch did not appear in the extracted uosc Timeline.lua. Refusing to package stock uosc."
+}
 Copy-Item (J $ux "scripts" "uosc") (J $App "config" "scripts") -Recurse
 if (Test-Path (J $ux "fonts")) { Copy-Item (J $ux "fonts") (J $App "config") -Recurse }
 Get-ChildItem (J $App "config" "scripts" "uosc" "bin") -Filter "ziggy-*" | Where-Object { $_.Name -ne "ziggy-windows.exe" } | Remove-Item -Force
@@ -320,6 +356,31 @@ $BrandIcon = J $Work "app-icon.ico"
 & $Csc /nologo /optimize+ /target:exe /r:System.Drawing.dll "/out:$(J $Work 'makeicon.exe')" (J $Pkg "launcher" "MakeIcon.cs")
 if ($LASTEXITCODE -eq 0) { & (J $Work 'makeicon.exe') $BrandIcon }
 if ($LASTEXITCODE -eq 0 -and (Test-Path $BrandIcon)) { $Icon = $BrandIcon } else { Write-Warning "brand icon generation failed; using mpv's icon" }
+if (-not (Test-Path -LiteralPath $BrandIcon)) { throw "Orbit Player icon is required to brand the playback process: $BrandIcon" }
+$MpvExe = J $App "mpv" "mpv.exe"
+$BrandedMpvExe = J $App "mpv" "Orbit Player.exe"
+Copy-Item -LiteralPath $MpvExe -Destination $BrandedMpvExe
+[string]$RceditExe = J $Cache $Pins.rcedit.File
+if (-not $RceditExe -or -not (Test-Path -LiteralPath $RceditExe)) { throw "Pinned rcedit executable path is invalid." }
+$RceditArgs = @(
+    $BrandedMpvExe, "--set-icon", $BrandIcon,
+    "--set-version-string", "FileDescription", "Orbit Player",
+    "--set-version-string", "ProductName", "Orbit Player",
+    "--set-version-string", "CompanyName", "Orbit Player",
+    "--set-version-string", "InternalName", "Orbit Player",
+    "--set-version-string", "OriginalFilename", "Orbit Player.exe",
+    "--set-version-string", "LegalCopyright", "Copyright Orbit Player",
+    "--set-file-version", "$NumVer.0", "--set-product-version", "$NumVer.0"
+)
+& $RceditExe @RceditArgs
+if ($LASTEXITCODE -ne 0) { throw "Could not apply Orbit Player icon and Windows version metadata to the MPV runtime." }
+Remove-Item -LiteralPath $MpvExe
+$mpvVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($BrandedMpvExe)
+if ($mpvVersion.FileDescription -ne "Orbit Player" -or $mpvVersion.ProductName -ne "Orbit Player" -or
+    $mpvVersion.CompanyName -ne "Orbit Player" -or $mpvVersion.OriginalFilename -ne "Orbit Player.exe") {
+    throw "The packaged playback executable did not retain Orbit Player Windows metadata."
+}
+Write-Host "  playback executable branded as Orbit Player (image name, icon and version metadata)"
 if (-not (Test-Path $Csc)) { throw "C# compiler from .NET Framework 4.x not found: $Csc" }
 & $Csc /nologo /optimize+ /target:exe "/out:$(J $App 'dhakaflix' 'img2bgra.exe')" (J $Src "img2bgra.cs")
 if ($LASTEXITCODE -ne 0) { throw "img2bgra build failed" }
@@ -331,7 +392,7 @@ $BuildInfo = J $Work "BuildInfo.cs"
 [assembly: System.Reflection.AssemblyVersion("$NumVer.0")]
 [assembly: System.Reflection.AssemblyFileVersion("$NumVer.0")]
 [assembly: System.Reflection.AssemblyInformationalVersion("$Version")]
-namespace OrbitPlayer { static class BuildInfo { public const string Version = "$Version"; public static readonly bool TestBuild = $(if ($TestBuild) { 'true' } else { 'false' }); public const string DataFolder = "$DataFolder"; public const string MutexName = "$MutexName"; public const string LegacyDataFolder = "$LegacyDataFolder"; public const string LegacyMutexName = "$LegacyDataFolder-Running"; } }
+namespace OrbitPlayer { static class BuildInfo { public const string Version = "$Version"; public const string AppUserModelId = "$(if ($TestBuild) { 'queenhunter.OrbitPlayer.Test' } else { 'queenhunter.OrbitPlayer' })"; public static readonly bool TestBuild = $(if ($TestBuild) { 'true' } else { 'false' }); public const string DataFolder = "$DataFolder"; public const int WorkerPort = $WorkerPort; public const string MutexName = "$MutexName"; public const string LegacyDataFolder = "$LegacyDataFolder"; public const string LegacyMutexName = "$LegacyDataFolder-Running"; } }
 "@ | Set-Content -Encoding UTF8 $BuildInfo
 & $Csc /nologo /optimize+ /target:winexe /platform:anycpu "/win32icon:$Icon" /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$(J $Stage 'OrbitPlayer.exe')" (J $Pkg "launcher" "OrbitLauncher.cs") $BuildInfo $BuiltinCs $AboutRes
 $launcherExit = $LASTEXITCODE
@@ -416,6 +477,38 @@ New-Item -ItemType Directory -Force (Split-Path $PortDir -Parent) | Out-Null
 Copy-Item $Stage $PortDir -Recurse
 Set-Content -Encoding ASCII (J $PortDir "portable.flag") "Portable mode: settings, bookmarks and caches are stored in the 'data' folder next to OrbitPlayer.exe."
 [IO.Compression.ZipFile]::CreateFromDirectory($PortDir, $Zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+$timelineEntryName = "OrbitPlayer-Portable/app/config/scripts/uosc/elements/Timeline.lua"
+$luaEntryName = "OrbitPlayer-Portable/app/dhakaflix/scripts/dhakaflix.lua"
+$mpvEntryName = "OrbitPlayer-Portable/app/mpv/Orbit Player.exe"
+$zipCheck = [IO.Compression.ZipFile]::OpenRead($Zip)
+try {
+    foreach ($entryName in @($timelineEntryName, $luaEntryName, $mpvEntryName)) {
+        $entry = $zipCheck.Entries | Where-Object { $_.FullName.Replace([char]92, '/') -ceq $entryName } | Select-Object -First 1
+        if (-not $entry) { throw "Portable ZIP is missing $entryName" }
+        if ($entryName -eq $mpvEntryName) {
+            $stageHash = (Get-FileHash -LiteralPath $BrandedMpvExe -Algorithm SHA256).Hash
+            $stream = $entry.Open()
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $zipHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "") }
+            finally { $sha.Dispose(); $stream.Dispose() }
+            if ($zipHash -ne $stageHash) { throw "Portable ZIP playback executable differs from the branded staged file." }
+            continue
+        }
+        $stream = $entry.Open()
+        try {
+            $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+            try { $contents = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        if ($entryName -eq $timelineEntryName -and -not $contents.Contains("draw_playhead")) {
+            throw "Portable ZIP contains an unpatched Timeline.lua. Refusing to report a successful build."
+        }
+        if ($entryName -eq $luaEntryName) {
+            $stagedLua = [IO.File]::ReadAllText((J $App "dhakaflix" "scripts" "dhakaflix.lua"))
+            if ($contents -cne $stagedLua) { throw "Portable ZIP dhakaflix.lua differs from the staged source." }
+        }
+    }
+} finally { $zipCheck.Dispose() }
+Write-Host "  package integrity: patched Timeline.lua, staged Lua script and branded Orbit Player.exe verified in portable ZIP"
 
 Write-Host "[7/7] installer"
 if ($SkipInstaller) { Write-Host "  skipped (-SkipInstaller)" }

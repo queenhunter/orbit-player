@@ -108,7 +108,9 @@ The homepage is a poster library: a sidebar with Home, Movies, TV Series and Ani
 combine: options inside one group widen the list, different groups narrow it. The **Gateway** entry at the foot
 of the sidebar opens the original server folders in the same style (same sidebar, posters and grid) with a
 breadcrumb and a Back arrow; the server's own artwork is shown where a folder has one. Search uses the same
-layout. Ctrl+O switches to the previous row-style homepage and back.
+layout. In Movies, TV Series and Anime, search stays above the poster grid. Open **Genres** in the left sidebar
+to choose one or more local-library genres; selected genres combine with AND and **Clear All** removes the genre
+selection. Ctrl+O switches to the previous row-style homepage and back.
 
 ![Library homepage](images/01-library-home.png)
 
@@ -201,6 +203,10 @@ Audio tracks: (1) the current track, (2) the other tracks in the file. Track nam
 ![Subtitles](images/11-subtitles.png)
 
 Subtitles: (1) load an external subtitle file, (2) the selected track, (3) the subtitle on screen.
+
+When `DFX_` + `OPENSUBTITLES_` + `API_KEY` is set in the Windows user environment, Orbit Player also searches for a matching
+subtitle in the background and loads it automatically when one is available. No key is packaged; without it,
+playback and manual subtitle controls work as usual.
 
 ## Troubleshooting
 

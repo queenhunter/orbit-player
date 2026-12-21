@@ -1,0 +1,52 @@
+diff --git a/elements/Timeline.lua b/elements/Timeline.lua
+index 2955e46..50e7926 100644
+--- a/elements/Timeline.lua
++++ b/elements/Timeline.lua
+@@ -267,6 +267,39 @@ function Timeline:render()
+ 	-- Progress
+ 	local function draw_progress()
+ 		ass:rect(fax, fay, fbx, fby, {opacity = config.opacity.position})
++		-- ---- Liquid Glow progress fill ----
++		-- A few fixed, translucent accent bands stacked over the last `glow_w` px before the
++		-- playhead, brightening toward it. O(bands) per frame, not O(width): no per-pixel draw.
++		local glow_w = math.min(fbx - fax, 120 * state.scale)
++		if glow_w > 4 then
++			local bands = 5
++			local step = glow_w / bands
++			for i = 1, bands do
++				local bx0 = fbx - glow_w + (i - 1) * step
++				local bx1 = bx0 + step
++				ass:rect(bx0, fay, bx1, fby, {
++					color = config.color.match,
++					opacity = config.opacity.position * (i / bands) * 0.5,
++				})
++			end
++		end
++	end
++
++	-- ---- Liquid Glow playhead ----
++	-- A small persistent glow circle at the current position: a soft outer halo fading into a
++	-- bright core, using the existing `ass:circle` primitive (lib/ass.lua). Brightens slightly on
++	-- hover. Independent of the hover-only 1px seek line drawn further below, which is unchanged.
++	local function draw_playhead()
++		local base_r = 3 * state.scale
++		local hover_boost = self.is_hovered and 1.4 or 1
++		local r = base_r * hover_boost
++		local layers = {{m = 2.6, o = 0.12}, {m = 1.8, o = 0.22}, {m = 1.0, o = 0.9}}
++		for _, layer in ipairs(layers) do
++			ass:circle(fbx, fcy, r * layer.m, {
++				color = config.color.match,
++				opacity = config.opacity.position * layer.o * (hover_boost > 1 and 1.15 or 1),
++			})
++		end
+ 	end
+ 
+ 	-- Youtube heatmap
+@@ -291,6 +324,7 @@ function Timeline:render()
+ 		draw_progress()
+ 		draw_heatmap()
+ 	end
++	draw_playhead()
+ 
+ 	-- Uncached ranges
+ 	if state.uncached_ranges then

@@ -294,6 +294,7 @@ function addCandidate(m, p, res, cand, rank) {
     g = { key: p.key, title: p.title, year: p.year, best: {}, bestDual: {}, copies: 0, dirKeys: new Set(), top250: null, threeD: p.key.endsWith('|3d') };
     m.groups.set(p.key, g);
   }
+  g.anime = g.anime || cand.anime === true;
   g.copies++;
   g.dirKeys.add(cand.dirKey);
   if (rank && (!g.top250 || rank < g.top250)) g.top250 = rank;
@@ -314,10 +315,16 @@ function addMovieFile(m, host, origin, url, enc, segs, cat) {
   if (res !== '1080p' && res !== '720p') {
     if (res) m.counts.hidden++; else m.counts.untagged++;
     // 4K releases stay off the homepage rows; they are kept only for the library view's 4K filter
-    if (res === '2160p') addUhdFile(m, host, url, segs);
+    if (res === '2160p') addUhdFile(m, host, url, segs, cat);
     return;
   }
-  const p = parseMovieDir(dirName);
+  // Collection folders rank their movies with a "NN - " prefix (e.g. "40 - Avengers-Doomsday (2026)...").
+  // Stripped only here, and only when the immediate parent folder name contains "Collection", so a movie
+  // whose own title starts with a number (7 Dogs, 300 Rise of an Empire, 16 Blocks) is never touched.
+  const parentName = segs[segs.length - 3] || '';
+  const dirForKey = /collection/i.test(parentName) ? dirName.replace(/^\d{1,3}\s*-\s+/, '') : dirName;
+  const p = parseMovieDir(dirForKey);
+  if (p && ANIME_CAT.test(cat || '') && /movie/i.test(cat || '')) { p.key = 'anime|' + p.key; p.anime = true; }
   const dirDepth = segs.length - 1;
   if (!p || dirDepth < 3) return;
   const dirKey = host + '/' + segs.slice(0, dirDepth).join('/') + '/';
@@ -329,12 +336,13 @@ function addMovieFile(m, host, origin, url, enc, segs, cat) {
   const fileYears = file.match(/(?<!\d)(?:19|20)\d{2}(?!\d)/g);
   const yearOk = !fileYears || !p.year || fileYears.some((y) => Number(y) === p.year);
   // only the file's own name counts: a "[Dual Audio]" folder often holds single-track files
-  addCandidate(m, p, res, { url, title: file, folder: '/' + segs.join('/'), server: host, dirKey, score: releaseScore(file), dual: yearOk && isDual(file) }, rm ? Number(rm[1]) : null);
+  addCandidate(m, p, res, { url, title: file, folder: '/' + segs.join('/'), server: host, dirKey, score: releaseScore(file), dual: yearOk && isDual(file), anime: ANIME_CAT.test(cat || '') && /movie/i.test(cat || '') }, rm ? Number(rm[1]) : null);
 }
 
 // One 4K copy per movie (same grouping key as the 1080p/720p versions). No timestamps are looked up for it.
-function addUhdFile(m, host, url, segs) {
+function addUhdFile(m, host, url, segs, cat = '') {
   const p = parseMovieDir(segs[segs.length - 2]);
+  if (p && ANIME_CAT.test(cat) && /movie/i.test(cat)) { p.key = 'anime|' + p.key; p.anime = true; }
   if (!p || segs.length - 1 < 3 || p.key.endsWith('|3d')) return;
   const file = segs[segs.length - 1];
   if (/1080p|720p/i.test(file)) return; // "1080p UHD BluRay" is not a 4K release
@@ -395,7 +403,9 @@ async function buildModel(mtime) {
     m.allDirs.add(u.host + '/' + segs.slice(0, -1).join('/') + '/');
     countDualDirs(m, u.host, segs);
     const cat = segs[1];
-    if (ANIME_CAT.test(cat) || TV_CAT.test(cat)) {
+    if (ANIME_CAT.test(cat) && /movie/i.test(cat)) {
+      addMovieFile(m, u.host, u.origin, url, enc, segs, cat);
+    } else if (ANIME_CAT.test(cat) || TV_CAT.test(cat)) {
       m.counts.tvFiles++;
       for (let i = 2; i < segs.length - 1; i++) {
         if (/\([^)]*(?:19|20)\d{2}/.test(segs[i])) {
@@ -553,6 +563,12 @@ function preferDualSeries(shows) {
 //   series { t:'s'|'a', k, n, y, ti, u, q, e, d, l }
 // l = audio flags from folder/file names only: b = Bengali/Bangla, e = English ("Eng Subs" does not count).
 const LIBRARY_FILE = path.join(OUT_DIR, 'library.json');
+// Reuse the TMDB worker's existing local cache. Gateway TSV records remain the only
+// source of catalogue membership; this cache only decorates records already indexed.
+const TMDB_CACHE_ROOT = process.env.DFX_CACHE_ROOT || path.join(DATA_DIR, 'tmdb_cache');
+const TMDB_INDEX_FILE = path.join(TMDB_CACHE_ROOT, 'cache_index.json');
+const TMDB_GENRES_FILE = path.join(TMDB_CACHE_ROOT, 'genres.json');
+let lastGenreCacheMtime = -1;
 const BN_RE = /(?<![a-z])(?:bangla|bengali)(?![a-z])/i;
 const EN_RE = /(?<![a-z])(?:eng|english)(?![a-z])(?![\s._-]*(?:subs?|subtitles?)(?![a-z]))/i;
 function langFlags(texts) {
@@ -561,6 +577,28 @@ function langFlags(texts) {
 }
 let lastLibSig = null;
 function writeLibrary(m, shows) {
+  let tmdbIndex = { items: {}, titles: {} }, genreDefinitions = { movie: {}, tv: {} };
+  try { tmdbIndex = JSON.parse(fs.readFileSync(TMDB_INDEX_FILE, 'utf8')) || tmdbIndex; } catch {}
+  try { genreDefinitions = JSON.parse(fs.readFileSync(TMDB_GENRES_FILE, 'utf8')) || genreDefinitions; } catch {}
+  try { lastGenreCacheMtime = fs.statSync(TMDB_INDEX_FILE).mtimeMs + fs.statSync(TMDB_GENRES_FILE).mtimeMs; } catch { lastGenreCacheMtime = -1; }
+  const titleGenres = (urls) => {
+    for (const url of urls) {
+      const cached = tmdbIndex.items && tmdbIndex.items[url];
+      const ref = cached && (cached.tmdbRef || (cached.kind === 'tmdb' ? cached.ref : null));
+      const title = ref && tmdbIndex.titles && tmdbIndex.titles[ref];
+      if (!title || (title.type !== 'movie' && title.type !== 'tv')) continue;
+      let ids = Array.isArray(title.genreIds) ? title.genreIds : (title.details && title.details.genreIds) || [];
+      // Older worker cache entries stored names only. Resolve them against the matching
+      // official, type-specific list so movie and TV IDs are never mixed.
+      if (!ids.length && Array.isArray(title.genres)) {
+        const names = new Map(Object.entries(genreDefinitions[title.type] || {}).map(([id, name]) => [String(name).toLowerCase(), Number(id)]));
+        ids = title.genres.map((name) => names.get(String(name).toLowerCase())).filter(Number.isInteger);
+      }
+      ids = [...new Set(ids.map(Number).filter(Number.isInteger))];
+      if (ids.length) return { type: title.type, ids };
+    }
+    return null;
+  };
   const out = [];
   const ver = (c) => [c.url, c.dual ? 1 : 0];
   const grouped = new Set();
@@ -577,21 +615,23 @@ function writeLibrary(m, shows) {
       if (c) v[res] = ver(c);
       for (const x of [g.best[res], g.bestDual[res]]) if (x) texts.push(x.folder);
     }
-    out.push({ t: 'm', k: g.key, n: g.title, y: g.year || 0, ti: it.time || 0, v, d: (it.dual || (u && u.c.dual)) ? 1 : 0, l: langFlags(texts) });
+    out.push({ t: g.anime ? 'a' : 'm', k: g.key, n: g.title, y: g.year || 0, ti: it.time || 0, v, d: (it.dual || (u && u.c.dual)) ? 1 : 0, l: langFlags(texts), g: titleGenres(Object.values(v).map((x) => x[0])) });
   }
   for (const [key, u] of m.uhd) {
     if (grouped.has(key)) continue;
-    out.push({ t: 'm', k: key, n: u.p.title, y: u.p.year || 0, ti: 0, v: { '4K': ver(u.c) }, d: u.c.dual ? 1 : 0, l: langFlags([u.c.folder]) });
+    out.push({ t: u.p.anime ? 'a' : 'm', k: key, n: u.p.title, y: u.p.year || 0, ti: 0, v: { '4K': ver(u.c) }, d: u.c.dual ? 1 : 0, l: langFlags([u.c.folder]), g: titleGenres([u.c.url]) });
   }
   for (const s of shows) {
     const q = /2160p|\b4k\b|\buhd\b/i.test(s.name || '') ? '4K' : (s.quality || '');
-    out.push({ t: s.anime ? 'a' : 's', k: s.key, n: s.title, y: s.year || 0, ti: s.time || 0, u: s.url, q, e: s.episodes || 0, d: s.dual ? 1 : 0, l: langFlags([s.folder, s.name]) });
+    out.push({ t: s.anime ? 'a' : 's', k: s.key, n: s.title, y: s.year || 0, ti: s.time || 0, u: s.url, q, e: s.episodes || 0, d: s.dual ? 1 : 0, l: langFlags([s.folder, s.name]), g: titleGenres([s.url]) });
   }
   out.sort((a, b) => (b.ti - a.ti) || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+  const definitions = { movie: genreDefinitions.movie || {}, tv: genreDefinitions.tv || {} };
   const sig = JSON.stringify(out);
-  if (sig === lastLibSig && fs.existsSync(LIBRARY_FILE)) return out.length;
-  lastLibSig = sig;
-  writeAtomic(LIBRARY_FILE, `{"version":1,"gatewayUrl":${JSON.stringify(GATEWAY_URL)},"generatedAt":${Date.now()},"tsvMtime":${Number(m.mtime) || 0},"items":${sig}}`);
+  const fullSig = JSON.stringify({ items: sig, definitions });
+  if (fullSig === lastLibSig && fs.existsSync(LIBRARY_FILE)) return out.length;
+  lastLibSig = fullSig;
+  writeAtomic(LIBRARY_FILE, `{"version":2,"gatewayUrl":${JSON.stringify(GATEWAY_URL)},"generatedAt":${Date.now()},"tsvMtime":${Number(m.mtime) || 0},"genreDefinitions":${JSON.stringify(definitions)},"items":${sig}}`);
   return out.length;
 }
 
@@ -708,8 +748,16 @@ async function waitNext(r) {
   for (;;) {
     const left = ms - (Date.now() - t0);
     if (left <= 0) return 'timer';
-    await new Promise((res) => setTimeout(res, watch ? Math.min(INDEX_POLL, left) : left));
+    await new Promise((res) => setTimeout(res, watch ? Math.min(INDEX_POLL, left) : Math.min(15000, left)));
     if (watch) { const s = indexStatus(); if (s && s !== 'Updating') return 'indexed'; }
+    else if (model) {
+      let cacheMtime = -1;
+      try { cacheMtime = fs.statSync(TMDB_INDEX_FILE).mtimeMs + fs.statSync(TMDB_GENRES_FILE).mtimeMs; } catch {}
+      if (cacheMtime >= 0 && cacheMtime !== lastGenreCacheMtime) {
+        const shows = preferDualSeries([...model.series.values()].map(seriesOut)).kept;
+        try { writeLibrary(model, shows); } catch {}
+      }
+    }
   }
 }
 

@@ -388,11 +388,25 @@ local function clear_poster_overlays()
             rendered_overlays[id] = nil
         end
     end
+    -- 45..63 = pieces of posters cut by the details popup (see H.ov_clip)
+    for id = 45, 63 do
+        if active_overlay_ids[id] then
+            mp.commandv("overlay-remove", id)
+            active_overlay_ids[id] = nil
+            rendered_overlays[id] = nil
+        end
+    end
     -- 44 = poster inside the details popup (42 belongs to thumbfast)
     if active_overlay_ids[44] then
         mp.commandv("overlay-remove", 44)
         active_overlay_ids[44] = nil
         rendered_overlays[44] = nil
+    end
+    -- 43 = library hero navigation arrows
+    if active_overlay_ids[43] then
+        mp.commandv("overlay-remove", 43)
+        active_overlay_ids[43] = nil
+        rendered_overlays[43] = nil
     end
 end
 
@@ -489,6 +503,9 @@ local H = {
 
 local function request_visible_posters(force)
     local src, first, limit, pw, ph
+    -- Once category search or genre filtering is active, filtering must remain fully local.
+    -- Even a cache-context resolve can probe the Gateway for artwork on a cache miss.
+    if view_mode == "home" and H.lib_active and H.lcategory() and not H.lallow_tmdb then return end
     if view_mode == "home" then
         if not active or #H.vis == 0 then return end
         src, first, limit, pw, ph = H.vis, 1, math.min(#H.vis, 40), H.pw, H.ph
@@ -510,7 +527,13 @@ local function request_visible_posters(force)
     -- library layout: its own TMDB context (only the first page of the unfiltered Home view is "home") and
     -- rounded poster corners
     local radius = nil
-    if view_mode == "home" and H.lib_active then ctx, radius = H.lctx or "cache", H.LRAD end
+    if view_mode == "home" and H.lib_active then
+        -- Category search and genre filtering operate on the loaded local catalogue.
+        -- Keep poster resolution cache-only after either control changes; other library
+        -- views retain their existing Home metadata behavior.
+        if H.lcategory() then ctx = H.lallow_tmdb and "home" or "cache" else ctx = "home" end
+        radius = H.LRAD
+    end
     if view_mode == "browse" and GW.on and GW.on() then radius = H.LRAD end
 
     for i = first, limit do
@@ -529,6 +552,7 @@ local function request_visible_posters(force)
                 isMedia = it.isMedia == true,
                 isImg = it.isImg == true,
                 isSub = it.isSub == true,
+                mediaHint = (it.mediaHint == 'movie' or it.mediaHint == 'tv') and it.mediaHint or nil,
             }
         end
     end
@@ -952,10 +976,10 @@ render = function()
             table.insert(lines, ass_rect(px, py, px + pw, py + ph, "&H120E14&", "&H00&"))
 
             ov_id = ov_id + 1
-            if meta and meta.bgraPath and meta.bgraPath ~= "" and tonumber(meta.w) and tonumber(meta.h)
-                and not H.overlap({ px, py, px + pw, py + ph }, bpr) then
-                -- cached artwork of another size is scaled until the worker delivers this size
-                H.ov(ov_id, px, py, meta, meta.w, meta.h, pw, ph)
+            if meta and meta.bgraPath and meta.bgraPath ~= "" and tonumber(meta.w) and tonumber(meta.h) then
+                -- cached artwork of another size is scaled until the worker delivers this size;
+                -- under the details popup it is cut by the popup rectangle
+                H.ov_clip(ov_id, px, py, meta, meta.w, meta.h, pw, ph, bpr)
             else
                 if active_overlay_ids[ov_id] then
                     mp.commandv("overlay-remove", ov_id)
@@ -1568,7 +1592,7 @@ function H.pc_save_soon()
     if H.pc_timer then return end
     H.pc_timer = mp.add_timeout(4, H.pc_save)
 end
-function H.bd_key(url, w, h) return url .. '|' .. w .. 'x' .. h end
+function H.bd_key(url, w, h) return url .. '|' .. w .. 'x' .. h .. '|tmdb-backdrop-v1' end
 function H.bd_request(url, w, h)
     local k = H.bd_key(url, w, h)
     local b = H.bd[k]
@@ -2200,6 +2224,65 @@ function H.ov(id, x, y, meta, w, h, dw, dh)
     active_overlay_ids[id] = true
     rendered_overlays[id] = sig
 end
+-- ---- bitmap posters cut by the details popup ----
+-- Bitmaps added with overlay-add are composited ABOVE the ASS layer, so the popup panel cannot cover them. A poster
+-- that touches the popup is therefore cut with the popup rectangle (plus a small shadow margin): every visible piece
+-- is its own overlay of the same bitmap file, cropped with overlay-add's byte offset and stride. The first piece uses
+-- the poster's own slot; further pieces use ids CLIP_FIRST..CLIP_LAST, which H.pop_ov_finish releases every frame.
+H.CLIP_FIRST, H.CLIP_LAST = 45, 63
+H.clip_n, H.clip_used = 0, {}
+function H.ov_rm(id)
+    if active_overlay_ids[id] then
+        mp.commandv('overlay-remove', id)
+        active_overlay_ids[id] = nil
+        rendered_overlays[id] = nil
+    end
+end
+-- one cropped piece: source pixels (sx, sy, sw, sh) of the bitmap, drawn at (x, y) as dw x dh
+function H.ov_piece(id, x, y, meta, sx, sy, sw, sh, dw, dh)
+    local stride = meta.w * 4
+    local sig = string.format('c|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%s', x, y, sx, sy, sw, sh, dw, dh, meta.w, meta.h, meta.bgraPath)
+    if active_overlay_ids[id] and rendered_overlays[id] == sig then return end
+    mp.commandv('overlay-add', id, x, y, meta.bgraPath, sy * stride + sx * 4, 'bgra', sw, sh, stride, dw, dh)
+    active_overlay_ids[id] = true
+    rendered_overlays[id] = sig
+end
+-- draws the poster at (x, y) as dw x dh minus the popup rectangle pr; returns true when any part is visible
+function H.ov_clip(id, x, y, meta, w, h, dw, dh, pr)
+    local x2, y2 = x + dw, y + dh
+    local cr = pr and { math.floor(pr[1]) - 6, math.floor(pr[2]) - 6, math.floor(pr[3]) + 6, math.floor(pr[4]) + 10 } or nil
+    if not (cr and H.overlap({ x, y, x2, y2 }, cr)) then
+        H.ov(id, x, y, meta, w, h, dw, dh)
+        return true
+    end
+    local ax1, ay1, ax2, ay2 = math.max(x, cr[1]), math.max(y, cr[2]), math.min(x2, cr[3]), math.min(y2, cr[4])
+    local pieces = {}
+    if ay1 > y then pieces[#pieces + 1] = { x, y, x2, ay1 } end
+    if ay2 < y2 then pieces[#pieces + 1] = { x, ay2, x2, y2 } end
+    if ax1 > x then pieces[#pieces + 1] = { x, ay1, ax1, ay2 } end
+    if ax2 < x2 then pieces[#pieces + 1] = { ax2, ay1, x2, ay2 } end
+    local fx, fy = w / dw, h / dh
+    local n = 0
+    for _, p in ipairs(pieces) do
+        local pid = (n == 0) and id or nil
+        if not pid and H.clip_n < (H.CLIP_LAST - H.CLIP_FIRST + 1) then
+            H.clip_n = H.clip_n + 1
+            pid = H.CLIP_FIRST + H.clip_n - 1
+        end
+        if pid then
+            local sx = math.max(0, math.min(w - 1, math.floor((p[1] - x) * fx + 0.5)))
+            local sy = math.max(0, math.min(h - 1, math.floor((p[2] - y) * fy + 0.5)))
+            local sw = math.max(1, math.min(w - sx, math.floor((p[3] - x) * fx + 0.5) - sx))
+            local sh = math.max(1, math.min(h - sy, math.floor((p[4] - y) * fy + 0.5) - sy))
+            if pid ~= id then H.clip_used[pid] = true end
+            H.ov_piece(pid, p[1], p[2], meta, sx, sy, sw, sh, p[3] - p[1], p[4] - p[2])
+            n = n + 1
+        end
+    end
+    -- poster completely under the popup: make sure no stale bitmap of the previous frame stays on screen
+    if n == 0 then H.ov_rm(id) end
+    return n > 0
+end
 -- DUAL AUDIO pill: OSD text in the caption/header area, never drawn over the poster artwork.
 -- Dark lettering on gold with no outline/shadow (the default OSD border smears dark text).
 function H.chip_text(x, y, fs, s, a)
@@ -2258,6 +2341,11 @@ function H.pop_ov_finish()
         rendered_overlays[44] = nil
     end
     H.pop_ov_used = false
+    -- poster pieces (45..63) that no popup-cut poster drew this frame
+    for id = H.CLIP_FIRST, H.CLIP_LAST do
+        if active_overlay_ids[id] and not H.clip_used[id] then H.ov_rm(id) end
+    end
+    H.clip_n, H.clip_used = 0, {}
 end
 function H.fmt_votes(v)
     v = tonumber(v) or 0
@@ -2367,11 +2455,12 @@ function H.finish(o, used, want_d)
             rendered_overlays[id] = nil
         end
     end
+    if not used[43] then H.ov_rm(43) end -- hero navigation arrows
     H.pop_ov_finish()
     overlay.res_x, overlay.res_y = H.L.w, H.L.h
     overlay.data = table.concat(o, H.NL)
     overlay:update()
-    request_visible_posters(false)
+    if H.skip_posters_once then H.skip_posters_once = false else request_visible_posters(false) end
     local need = {}
     for _, u in ipairs(want_d) do if not H.ready(H.details[u]) then need[#need + 1] = u end end
     if #need > 0 then H.queue_details(need) end
@@ -2381,12 +2470,13 @@ function H.poster(o, used, ov, it, x, y, w, h, pr, label)
     o[#o + 1] = ass_rect(x, y, x + w, y + h, '&H120E14&', '&H00&')
     H.vis[#H.vis + 1] = it
     local meta = poster_cache[it.url]
-    -- under the details popup: draw only the dark tile (bitmap overlays would sit above the popup)
-    if H.overlap({ x, y, x + w, y + h }, pr) then return ov end
     if ov < 39 and meta and meta.bgraPath and meta.bgraPath ~= '' and tonumber(meta.w) and tonumber(meta.h) then
         ov = ov + 1
         used[ov] = true
-        H.ov(ov, x, y, meta, meta.w, meta.h, w, h)
+        -- under the details popup the bitmap is cut by the popup rectangle (bitmaps sit above the ASS popup)
+        H.ov_clip(ov, x, y, meta, meta.w, meta.h, w, h, pr)
+    elseif H.overlap({ x, y, x + w, y + h }, pr) then
+        -- popup over a poster without a bitmap yet: the dark tile drawn above is enough
     else
         local loading = (not meta or meta.status == 'loading') and not H.offline_posters()
         H.tile(o, x, y, w, h, label, loading, it.isDir and 'FOLDER' or nil)
@@ -2434,14 +2524,20 @@ function H.draw_featured(L, y, o, used, want_d, ov, pr)
     local px, py = x1 + 20, y1 + 14
     local tx = px + L.fpw + 30
     -- cinematic backdrop on the right; the worker fades its left/bottom edges into the panel colour
-    local bw = math.floor(math.min(L.fh * 16 / 9 * 1.3, (x2 - x1) * 0.56) / 4) * 4
-    local bx1 = x2 - bw
+    -- MODIFIED: Full-width cinematic backdrop
+    local bw = x2 - x1
+    local bx1 = x1
     local has_bd = false
-    if bx1 - tx >= 300 and bw >= 240 then
+    if bw >= 240 then
         local b = H.bd[H.bd_key(c.poster.url, bw, L.fh)]
         if b and b.status == 'ready' and not H.overlap({ bx1, y1, x2, y2 }, pr) then
             used[41] = true
             H.ov(41, bx1, y1, b, bw, L.fh, bw, L.fh)
+            -- Dark gradient overlay at bottom 60% for text readability
+            local grad_h = math.floor(L.fh * 0.6)
+            local grad_y = y2 - grad_h
+            o[#o + 1] = string.format('{\\1c&H000000&\\1a&HFF&\\3c&H000000&\\3a&H00&\\bord0\\shad0\\p1}m %d %d l %d %d %d %d %d %d{\\p0}',
+                x1, grad_y, x2, grad_y, x2, y2, x1, y2)
             has_bd = true
         end
         -- current backdrop first, then prefetch the other featured titles (one request at a time)
@@ -2455,23 +2551,49 @@ function H.draw_featured(L, y, o, used, want_d, ov, pr)
             end
         end
     end
+    -- Fallback dark background if no backdrop available
+    if not has_bd then
+        o[#o + 1] = ass_rect(x1, y1, x2, y2, '&H1C1419&', '&H00&')
+    end
     ov = H.poster(o, used, ov, c.poster, px, py, L.fpw, L.fph, pr, c.title)
     H.phits[#H.phits + 1] = { px, py, px + L.fpw, py + L.fph, r = 0, i = H.feat_idx }
     local d = H.details[c.poster.url]
     local meta = poster_cache[c.poster.url] or {}
     want_d[#want_d + 1] = c.poster.url
-    local tend = has_bd and (bx1 + math.floor(bw * 0.12)) or (x2 - 24)
+    local tend = x2 - 24
     local tw = tend - tx
     -- eyebrow + pager
     o[#o + 1] = ass_rect(tx, y1 + 19, tx + 4, y1 + 33, '&H481DE1&', '&H00&')
     o[#o + 1] = H.txt(tx + 12, y1 + 18, 13, '&H6A5AF2&', ass_escape(truncate((H.featured_title or 'Featured'):upper(), math.max(12, math.floor((tw - 110) / 8)))), true)
     if #H.featured > 1 then
-        o[#o + 1] = H.txt(tend, y1 + 16, 15, '&HC8C8D8&', string.format('‹   %d / %d   ›', H.feat_idx, #H.featured), true, nil, 9)
-        H.hits[#H.hits + 1] = { tend - 96, y1 + 8, tend - 46, y1 + 42, act = 'feat_prev' }
-        H.hits[#H.hits + 1] = { tend - 44, y1 + 8, tend + 8, y1 + 42, act = 'feat_next' }
+        -- Pager dots at bottom center
+        local dot_r = 6
+        local dot_gap = 16
+        local dots_w = #H.featured * (dot_r * 2) + (#H.featured - 1) * dot_gap
+        local dots_x = x1 + math.floor((x2 - x1 - dots_w) / 2)
+        local dots_y = y2 - 30
+        for i = 1, #H.featured do
+            local dcx = dots_x + (i - 1) * (dot_r * 2 + dot_gap) + dot_r
+            local dcy = dots_y
+            local dcol = (i == H.feat_idx) and '&H481DE1&' or '&H666666&'
+            -- Draw dot as circle using Bezier curves
+            o[#o + 1] = string.format('{\\p1\\bord0\\shad0\\1c%s\\1a&H00&}m %d %d b %d %d %d %d %d %d b %d %d %d %d %d %d b %d %d %d %d %d %d b %d %d %d %d %d %d{\\p0}',
+                dcol,
+                dcx + dot_r, dcy,
+                dcx + dot_r, dcy - math.floor(dot_r * 0.552), dcx + math.floor(dot_r * 0.552), dcy - dot_r, dcx, dcy - dot_r,
+                dcx - math.floor(dot_r * 0.552), dcy - dot_r, dcx - dot_r, dcy - math.floor(dot_r * 0.552), dcx - dot_r, dcy,
+                dcx - dot_r, dcy + math.floor(dot_r * 0.552), dcx - math.floor(dot_r * 0.552), dcy + dot_r, dcx, dcy + dot_r,
+                dcx + math.floor(dot_r * 0.552), dcy + dot_r, dcx + dot_r, dcy + math.floor(dot_r * 0.552), dcx + dot_r, dcy)
+        end
+        -- Mouse hit areas for carousel navigation (left and right of dots)
+        local nav_w = 60
+        H.hits[#H.hits + 1] = { dots_x - nav_w - 20, dots_y - 20, dots_x - 20, dots_y + 20, act = 'feat_prev' }
+        H.hits[#H.hits + 1] = { dots_x + dots_w + 20, dots_y - 20, dots_x + dots_w + nav_w + 20, dots_y + 20, act = 'feat_next' }
     end
     local tfs = (L.fh >= 240) and 34 or 28
-    o[#o + 1] = H.txt(tx, y1 + 40, tfs, '&HFFFFFF&', ass_escape(truncate(c.title or '', math.max(12, math.floor(tw / (tfs * 0.56))))), true)
+    -- Title with black outline for visibility over any backdrop
+    o[#o + 1] = string.format('{\\an7\\pos(%d,%d)\\fs%d\\b1\\c&HFFFFFF&\\3c&H000000&\\3a&H00&\\bord2\\shad0}%s',
+        tx, y1 + 40, tfs, ass_escape(truncate(c.title or '', math.max(12, math.floor(tw / (tfs * 0.56))))))
     local yy = y1 + 46 + tfs
     -- meta line: year • rating (gold) • quality / episodes
     local parts = {}
@@ -2904,6 +3026,7 @@ function H.hit_card(x, y)
 end
 function H.sel_hit()
     if view_mode == 'home' and H.lib_active then
+        if H.lfocus == 'hero' and H.hero_vis and H.hero_dhit then return H.hero_dhit end
         for _, h in ipairs(H.phits or {}) do if h.r == -2 and h.i == H.lsel then return h end end
         return nil
     end
@@ -2988,6 +3111,9 @@ function H.mouse(pos)
     if pos.hover and pos.x then
         local hh = H.hit_card(pos.x, pos.y)
         hk = hh and (hh.r .. ':' .. hh.i) or nil
+        if not hk and H.hero_arw and view_mode == 'home' and H.lib_active and H.hero_vis then
+            for side, r in pairs(H.hero_arw) do if H.in_rect(pos.x, pos.y, r) then hk = 'harw:' .. side end end
+        end
         if H.prect and H.in_rect(pos.x, pos.y, H.prect) then hk = nil end
     end
     if hk ~= H.hover_draw then
@@ -3017,10 +3143,11 @@ function H.mouse(pos)
     H.hover_key = key
     H.hover_timer = mp.add_timeout(0.4, function()
         H.hover_timer = nil
-        if H.hover_key == key and active and (view_mode == 'home' or view_mode == 'browse') then H.open_popup(h, false) end
+        if H.hover_key == key and active and (view_mode == 'home' or (view_mode == 'browse' and not H.gw_on())) then H.open_popup(h, false) end
     end)
 end
 function H.cur_card()
+    if view_mode == 'home' and H.lib_active and H.lfocus == 'hero' and H.hero_vis then return H.featured[H.feat_idx] end
     if view_mode == 'home' and H.lib_active then return H.card_at(-2, H.lsel) end
     return H.card_at(H.row, H.row == 0 and H.feat_idx or (H.cols[H.row] or 1))
 end
@@ -3260,6 +3387,8 @@ function H.act(h)
     if a == 'play' then H.activate(h.card)
     elseif a == 'details' then H.row = 0 render() local s = H.sel_hit() if s then H.open_popup(s, true) end
     elseif a == 'bookmark' then H.bookmark(h.card)
+    elseif a == 'hdetails' then if H.hero_dhit then H.open_popup(H.hero_dhit, true) end
+    elseif a == 'hdot' then H.kill_popup() H.feat_idx = h.i render()
     elseif a == 'feat_prev' or a == 'feat_next' then H.feat_step(a == 'feat_next' and 1 or -1)
     elseif a == 'left' or a == 'right' then H.page(h.r, a == 'right' and 1 or -1)
     elseif a == 'search' then H.start_search('')
@@ -3286,6 +3415,10 @@ function H.act(h)
         elseif H.popup then H.qpick[H.popup.card.key] = h.q render() end
     elseif a == 'pplay' then if H.popup then H.activate(H.popup.card) end
     elseif a == 'pbook' then if H.popup then H.bookmark(H.popup.card) end
+    elseif a == 'lsearch' then H.lsearch_focus, H.lsearch_all, H.lallow_tmdb = true, false, false render()
+    elseif a == 'genre-expand' then H.lsearch_focus = false H.genre_expand(not H.genre_expanded)
+    elseif a == 'genre-toggle' and h.genre then H.lsearch_focus = false H.genre_toggle(h.genre)
+    elseif a == 'genre-clear' then H.lsearch_focus = false H.genre_clear()
     elseif a == 'pclose' then H.close_popup(true) end
 end
 function H.click(x, y)
@@ -3344,6 +3477,9 @@ H.LLIB = { { 'search', 'Search', 'search' }, { 'continue', 'Continue Watching', 
     { 'gateway', 'Gateway', 'gateway' }, { 'settings', 'Settings', 'settings' } }
 H.LTITLE = { home = 'Recently Added', movies = 'Movies', tv = 'TV Series', anime = 'Anime', continue = 'Continue Watching', bookmarks = 'My Bookmarks' }
 H.LSORTS = { recent = { 'title', 'Recent' }, title = { 'year', 'A–Z' }, year = { 'recent', 'Year' } }
+H.lsearch, H.lsearch_focus, H.lsearch_all, H.genre_expanded, H.genre_progress, H.genre_defs = '', false, false, false, 0, { movie = {}, tv = {} }
+H.genre_sel = { movies = {}, tv = {}, anime = {} }
+H.genre_anim_timer, H.genre_req_busy, H.genre_req_at = nil, false, 0
 -- keyboard order of the sidebar entries (also the 'si' of their click areas)
 H.LSIDE = {}
 for _, v in ipairs(H.LNAV) do H.LSIDE[#H.LSIDE + 1] = { act = 'lnav', v = v[1], si = #H.LSIDE + 1 } end
@@ -3404,7 +3540,7 @@ function H.lib_load()
         local j = H.read_json(H.LIB_JSON)
         -- a library built for another gateway (changed in Settings) is ignored until the builder replaces it
         if type(j) == 'table' and type(j.items) == 'table' and (type(j.gatewayUrl) ~= 'string' or j.gatewayUrl == GATEWAY_URL) then
-            H.LIB, H.lkey = j.items, nil
+            H.LIB, H.LIB_DEFS, H.lkey = j.items, j.genreDefinitions or { movie = {}, tv = {} }, nil
             mp.msg.info(string.format('library: %d titles loaded in %.2f s', #j.items, mp.get_time() - t0))
         end
     end
@@ -3421,8 +3557,11 @@ function H.lfallback()
                     seen[it.key] = true
                     local v = nil
                     if it.type == 'movie' then
+                        it.mediaHint = 'movie'
                         v = {}
                         for q in pairs(type(it.versions) == 'table' and it.versions or {}) do v[q] = true end
+                    else
+                        it.mediaHint = 'tv'
                     end
                     out[#out + 1] = { t = (it.type == 'movie') and 'm' or (it.anime and 'a' or 's'), k = it.key, n = it.title or it.name or '',
                         y = tonumber(it.year) or 0, ti = tonumber(it.time) or 0, v = v, q = it.quality or '', d = it.dual and 1 or 0, l = '', hi = it }
@@ -3440,7 +3579,7 @@ function H.lcard(e)
     local it = e.hi
     if not it then
         local yr = (tonumber(e.y) or 0) > 0 and e.y or nil
-        if e.t == 'm' then
+        if e.t == 'm' or (e.t == 'a' and type(e.v) == 'table') then
             local vs = {}
             for q, x in pairs(type(e.v) == 'table' and e.v or {}) do
                 local u = type(x) == 'table' and x[1]
@@ -3450,12 +3589,12 @@ function H.lcard(e)
                     vs[q] = { url = u, title = d:match('([^/]+)$') or d, folder = d, server = host, dual = (x[2] == 1) or nil }
                 end
             end
-            it = { type = 'movie', key = e.k, title = e.n, year = yr, time = e.ti, versions = vs }
+            it = { type = 'movie', isMedia = true, mediaHint = 'movie', key = e.k, title = e.n, year = yr, time = e.ti, versions = vs }
         else
             local host, p = (e.u or ''):match('^https?://([^/]+)(/.*)$')
             if not p then e.card = false return nil end
             local d = H.udec(p)
-            it = { type = 'series', key = e.k, title = e.n, name = d:match('([^/]+)/?$') or e.n, year = yr, time = e.ti, url = e.u,
+            it = { type = 'series', isMedia = true, mediaHint = 'tv', key = e.k, title = e.n, name = d:match('([^/]+)/?$') or e.n, year = yr, time = e.ti, url = e.u,
                 folder = (d:gsub('[^/]+/?$', '')), server = host, quality = e.q, episodes = e.e, anime = (e.t == 'a') or nil, dual = (e.d == 1) or nil }
         end
     end
@@ -3469,10 +3608,144 @@ function H.lfkey()
     return table.concat(s, ',')
 end
 function H.lnf() local n = 0 for _, k in ipairs(H.LFKEYS) do if H.lflt[k] then n = n + 1 end end return n end
+function H.lcategory() return H.lview == 'movies' or H.lview == 'tv' or H.lview == 'anime' end
+function H.lgenre_selected() return H.genre_sel[H.lview] or {} end
+function H.lgenre_count() local n = 0 for _ in pairs(H.lgenre_selected()) do n = n + 1 end return n end
+function H.genre_options(view)
+    local src, found = H.LIB or H.lfb or {}, {}
+    local wanted = view == 'movies' and 'm' or (view == 'tv' and 's' or 'a')
+    local defs = (H.genre_defs and next(H.genre_defs.movie or {}) and H.genre_defs) or H.LIB_DEFS or { movie = {}, tv = {} }
+    for _, e in ipairs(src) do
+        if e.t == wanted and type(e.g) == 'table' and (e.g.type == 'movie' or e.g.type == 'tv') and type(e.g.ids) == 'table' then
+            for _, raw in ipairs(e.g.ids) do
+                local id = tonumber(raw)
+                local name = id and defs[e.g.type] and defs[e.g.type][tostring(id)]
+                if id and type(name) == 'string' and name ~= '' then
+                    local key = e.g.type .. ':' .. tostring(id)
+                    local item = found[key]
+                    if not item then item = { key = key, type = e.g.type, id = id, name = name, count = 0 } found[key] = item end
+                    item.count = item.count + 1
+                end
+            end
+        end
+    end
+    local out = {}
+    for _, item in pairs(found) do out[#out + 1] = item end
+    table.sort(out, function(a, b) if a.name:lower() ~= b.name:lower() then return a.name:lower() < b.name:lower() end return a.key < b.key end)
+    return out
+end
+function H.genre_rows(options, width)
+    local rows, used = 1, 0
+    for _, item in ipairs(options) do
+        local bw = math.max(68, math.min(154, 30 + #item.name * 7))
+        if used > 0 and used + bw + 7 > width then rows, used = rows + 1, 0 end
+        used = used + bw + 7
+    end
+    return rows
+end
+function H.genre_filter(e)
+    local selected = H.lgenre_selected()
+    for key in pairs(selected) do
+        local typ, id = key:match('^(%a+):(%d+)$')
+        local hit = false
+        if e.g and e.g.type == typ and type(e.g.ids) == 'table' then
+            for _, raw in ipairs(e.g.ids) do if tonumber(raw) == tonumber(id) then hit = true break end end
+        end
+        if not hit then return false end
+    end
+    return true
+end
+function H.lsearch_edit(text, replace)
+    if replace then H.lsearch = text else H.lsearch = H.lsearch .. text end
+    H.lsearch_all = false
+    H.lallow_tmdb, H.lctx, H.skip_posters_once = false, 'cache', true
+    H.lsel, H.lrow0 = 1, 0
+    H.lkey = nil
+    render()
+end
+function H.lsearch_backspace()
+    if H.lsearch_all then H.lsearch = '' H.lsearch_all = false
+    elseif H.lsearch ~= '' then
+        local ok, at = pcall(utf8.offset, H.lsearch, -1)
+        H.lsearch = (ok and at) and H.lsearch:sub(1, at - 1) or H.lsearch:sub(1, -2)
+    end
+    H.lallow_tmdb, H.lctx, H.skip_posters_once = false, 'cache', true
+    H.lsel, H.lrow0, H.lkey = 1, 0, nil
+    render()
+end
+function H.genre_toggle(item)
+    local selected = H.lgenre_selected()
+    if selected[item.key] then selected[item.key] = nil else selected[item.key] = true end
+    H.lsel, H.lrow0, H.lkey = 1, 0, nil
+    H.lallow_tmdb, H.lctx, H.skip_posters_once = false, 'cache', true
+    render()
+end
+function H.genre_clear()
+    H.genre_sel[H.lview] = {}
+    H.lsel, H.lrow0, H.lkey = 1, 0, nil
+    H.lallow_tmdb, H.lctx, H.skip_posters_once = false, 'cache', true
+    render()
+end
+function H.genre_expand(target)
+    H.genre_expanded = target
+    if H.genre_anim_timer then H.genre_anim_timer:kill() H.genre_anim_timer = nil end
+    local function tick()
+        local goal = H.genre_expanded and 1 or 0
+        local step = 0.2
+        if math.abs(H.genre_progress - goal) <= step then H.genre_progress = goal H.genre_anim_timer = nil render() return end
+        H.genre_progress = H.genre_progress + (goal > H.genre_progress and step or -step)
+        render()
+        H.genre_anim_timer = mp.add_timeout(0.025, tick)
+    end
+    tick()
+end
+-- Pull only known item-to-TMDB links from the existing local worker cache. This is a
+-- loopback read, never a Gateway/TMDB lookup; the Gateway-built library remains authoritative.
+function H.request_library_genres()
+    if not H.LIB or not H.lcategory() or H.genre_req_busy or mp.get_time() - (H.genre_req_at or 0) < 12 then return end
+    local urls, seen = {}, {}
+    for _, e in ipairs(H.LIB) do
+        if e.t == 'm' and type(e.v) == 'table' then
+            for _, ver in pairs(e.v) do local u = type(ver) == 'table' and ver[1] if u and not seen[u] then seen[u] = true urls[#urls + 1] = u end end
+        elseif type(e.u) == 'string' and e.u ~= '' and not seen[e.u] then seen[e.u] = true urls[#urls + 1] = e.u end
+    end
+    if #urls == 0 then return end
+    local payload = utils.format_json({ urls = urls })
+    if not payload then return end
+    local path = CACHE_DIR .. '\\library_genres_req.json'
+    local f = io.open(path, 'w')
+    if not f then return end
+    f:write(payload) f:close()
+    H.genre_req_busy, H.genre_req_at = true, mp.get_time()
+    mp.command_native_async({ name = 'subprocess', playback_only = false, capture_stdout = true,
+        args = { 'curl.exe', '-s', '--max-time', '3', '-X', 'POST', '-H', 'Content-Type: application/json', '--data-binary', '@' .. path,
+            WORKER_URL:gsub('/resolve$', '/library-genres') } }, function(ok, res)
+        H.genre_req_busy = false
+        if not ok or not res or res.status ~= 0 or not res.stdout or res.stdout == '' then return end
+        local parsed = utils.parse_json(res.stdout)
+        if not parsed or type(parsed.results) ~= 'table' then return end
+        if type(parsed.definitions) == 'table' then H.genre_defs = parsed.definitions end
+        local changed = false
+        for _, e in ipairs(H.LIB or {}) do
+            local result
+            if e.t == 'm' and type(e.v) == 'table' then
+                for _, ver in pairs(e.v) do local u = type(ver) == 'table' and ver[1] result = result or (u and parsed.results[u]) end
+            else result = e.u and parsed.results[e.u] end
+            if result and (e.g == nil or e.g.type ~= result.type or table.concat(e.g.ids or {}, ',') ~= table.concat(result.ids or {}, ',')) then
+                e.g = { type = result.type, ids = result.ids }
+                changed = true
+            end
+        end
+        if changed then H.lkey = nil end
+        if active and view_mode == 'home' and H.lib_active then render() end
+    end)
+end
 -- view and filters: OR inside a filter group, AND across groups (and with the view)
 function H.lmatch(e, F, view)
     local t = e.t
     if (view == 'movies' and t ~= 'm') or (view == 'tv' and t ~= 's') or (view == 'anime' and t ~= 'a') then return false end
+    if H.lcategory() and H.lsearch ~= '' and not tostring(e.n or ''):lower():find(H.lsearch:lower(), 1, true) then return false end
+    if H.lcategory() and not H.genre_filter(e) then return false end
     if F.q4 or F.q1 or F.q7 then
         local v = e.v or {}
         if not ((F.q4 and (v['4K'] or e.q == '4K')) or (F.q1 and (v['1080p'] or e.q == '1080p')) or (F.q7 and (v['720p'] or e.q == '720p'))) then return false end
@@ -3489,9 +3762,30 @@ function H.llist()
     if v == 'continue' or v == 'bookmarks' then
         local out = {}
         if v == 'continue' then
+            local function cw_series_poster(u)
+                if type(u) ~= 'string' or u == '' then return nil end
+                local d1 = u:match('^(.-/)[^/]*$')
+                if not d1 then return nil end
+                local cands = { d1 }
+                local d2 = d1:gsub('[Ss][Ee][Aa][Ss][Oo][Nn]%%20%d+/$', '')
+                if d2 == d1 then d2 = d1:gsub('[Ss][Ee][Aa][Ss][Oo][Nn]%s+%d+/$', '') end
+                if d2 ~= d1 and d2 ~= '' then cands[#cands + 1] = d2 end
+                for _, cand in ipairs(cands) do
+                    if poster_cache[cand] then return cand end
+                    if H.LIB then
+                        for _, e in ipairs(H.LIB) do
+                            if e.u == cand then return cand end
+                            if e.v then for _, ver in ipairs(e.v) do if ver.u == cand then return cand end end end
+                        end
+                    end
+                end
+                return nil
+            end
             for _, w in ipairs(H.watch) do
                 local it = { title = w.title, folder = w.folder, url = w.url, server = w.server, isMedia = true }
-                out[#out + 1] = { card = { kind = 'resume', title = H.clean(w.title), pos = w.pos, dur = w.dur, item = it, poster = it } }
+                local su = (not poster_cache[w.url]) and cw_series_poster(w.url) or nil
+                local pit = su and { title = w.title, folder = su, url = su, server = w.server, isDir = true } or it
+                out[#out + 1] = { card = { kind = 'resume', title = H.clean(w.title), pos = w.pos, dur = w.dur, item = it, poster = pit } }
             end
         else
             for _, b in ipairs(bookmarks) do out[#out + 1] = { card = { kind = 'bookmark', title = H.clean(b.title), item = b, poster = b } } end
@@ -3499,7 +3793,10 @@ function H.llist()
         return out, false
     end
     local src = H.LIB or H.lfb or {}
-    local key = table.concat({ v, H.lsort, H.lfkey(), tostring(H.lib_mt), tostring(H.lfb_mt), tostring(#src) }, '|')
+    local gs = {}
+    for k in pairs(H.lgenre_selected()) do gs[#gs + 1] = k end
+    table.sort(gs)
+    local key = table.concat({ v, H.lsort, H.lfkey(), table.concat(gs, ','), H.lsearch, tostring(H.lib_mt), tostring(H.lfb_mt), tostring(#src) }, '|')
     if key ~= H.lkey or not H.lcur then
         local out = {}
         for _, e in ipairs(src) do if H.lmatch(e, H.lflt, v) then out[#out + 1] = e end end
@@ -3560,7 +3857,7 @@ function H.ltile(o, x, y, w, h, label, loading, kind)
     for j, ln in ipairs(tl) do o[#o + 1] = H.lt(cxm, ly + (j - 1) * (fs + 4), fs, '&HE6E0E8&', ass_escape(truncate(ln, cpl + 1)), true, 8) end
     o[#o + 1] = H.lt(cxm, y + h - 26, 10, loading and H.LC.muted or H.LC.acc, loading and 'Loading…' or (kind or BRAND:upper()), true, 8, '1')
 end
-function H.lposter(o, used, ov, c, e, x, y, L, hidden, sel, hov)
+function H.lposter(o, used, ov, c, e, x, y, L, hidden, sel, hov, pr)
     local C = H.LC
     local w, h, R = L.pw, L.ph, H.LRAD
     if sel then
@@ -3573,13 +3870,15 @@ function H.lposter(o, used, ov, c, e, x, y, L, hidden, sel, hov)
     local label = (c and c.title) or (e and e.n) or ''
     local meta = c and c.poster and poster_cache[c.poster.url]
     if c and c.poster then H.vis[#H.vis + 1] = c.poster end
+    local under = pr ~= nil and H.overlap({ x, y, x + w, y + h }, pr)
     if not hidden and ov < 39 and meta and meta.bgraPath and meta.bgraPath ~= '' and tonumber(meta.w) and tonumber(meta.h) then
         ov = ov + 1
         used[ov] = true
         -- rounded, cover-cropped bitmap from the worker: its transparent corners show the page, no tile behind it
-        if not meta.r then o[#o + 1] = H.rrect(x, y, x + w, y + h, R, C.tile, '00') end
-        H.ov(ov, x, y, meta, meta.w, meta.h, w, h)
-    elseif not hidden then
+        -- (a tile is drawn behind it only where the details popup cuts the poster)
+        if not meta.r or under then o[#o + 1] = H.rrect(x, y, x + w, y + h, R, C.tile, '00') end
+        H.ov_clip(ov, x, y, meta, meta.w, meta.h, w, h, pr)
+    elseif not hidden and not under then
         H.ltile(o, x, y, w, h, label, c ~= nil and (not meta or meta.status == 'loading') and not H.offline_posters())
     else
         o[#o + 1] = H.rrect(x, y, x + w, y + h, R, C.tile, '00')
@@ -3620,6 +3919,16 @@ function H.ldraw_side(o, L, x2, fly)
         add({ 'label', g[1], gi == 1 and 26 or 24, nil, gi == 1 and 14 or 11 })
         for _, f in ipairs(g[2]) do si = si + 1 add({ 'flt', f, 25, si }) end
     end
+    if H.lcategory() then
+        add({ 'div', nil, 20 })
+        add({ 'genre-head', nil, 28 })
+        local progress = math.max(0, math.min(1, H.genre_progress or 0))
+        if progress > 0 then
+            local row_h = math.max(1, math.floor(24 * progress))
+            for _, g in ipairs(H.genre_sidebar_options or {}) do add({ 'genre', g, row_h }) end
+            if H.lgenre_count() > 0 then add({ 'genre-clear', nil, row_h }) end
+        end
+    end
     local base = 0
     for _, r in ipairs(rows) do base = base + r[3] end
     local spare = L.h - top - base
@@ -3649,6 +3958,24 @@ function H.ldraw_side(o, L, x2, fly)
             local focus = idx ~= nil and H.lfocus == 'side' and H.lside == idx
             if k == 'head' then
                 o[#o + 1] = H.lt(x0, y + r[5], 13, C.text, v, true, 4)
+            elseif k == 'genre-head' then
+                local count = H.lgenre_count()
+                local label = H.genre_expanded and 'GENRES  ▲' or 'GENRES  ▼'
+                if count > 0 then label = label .. '  ' .. tostring(count) end
+                o[#o + 1] = H.lt(x0, y + 14, 12, count > 0 and C.acc or C.text, label, true, 4)
+                if y >= top then H.hits[#H.hits + 1] = { 3, y, x2 - 6, y + rh, act = 'genre-expand' } end
+            elseif k == 'genre' or k == 'genre-clear' then
+                local item = v
+                local selected = k == 'genre' and H.lgenre_selected()[item.key] == true
+                local label = k == 'genre-clear' and 'Clear All' or item.name
+                local cy = y + math.floor(rh / 2)
+                if selected then o[#o + 1] = H.rrect(8, cy - 8, 17, cy + 8, 4, C.acc, '00')
+                else o[#o + 1] = H.rrect(9, cy - 7, 16, cy + 7, 3, C.line, '00') end
+                o[#o + 1] = H.lt(24, cy, 11, selected and C.acc or (k == 'genre-clear' and C.label or C.text2),
+                    ass_escape(truncate(label, 23)), selected, 4)
+                if rh >= 20 and y >= top then
+                    H.hits[#H.hits + 1] = { 3, y, x2 - 6, y + rh, act = k == 'genre-clear' and 'genre-clear' or 'genre-toggle', genre = item }
+                end
             elseif k == 'label' then
                 o[#o + 1] = H.lt(x0, y + r[5], 9, C.label, v, false, 4, '0.4')
             elseif k == 'div' then
@@ -3740,6 +4067,245 @@ function H.ldraw_head(o, L)
     if L.w >= 380 then o[#o + 1] = H.lt(L.w - 10, 18, 10, C.muted, 'CINEMATIC LIBRARY', false, 6) end
     if H.banner and L.w >= 760 then o[#o + 1] = H.lt(math.floor(L.w / 2), 19, 12, '&H44CCFF&', ass_escape(H.banner), true, 5) end
 end
+-- ---- cinematic hero above the library Home grid ----
+-- Bitmap overlays sit above the ASS layer, so the TMDB backdrop (premultiplied-faded by the worker: clear at its left
+-- edge, opaque from its middle) covers only the right part of the hero and the text column stays on the dark panel
+-- to its left. Shown on the Home view only (no filters, default sort) while the grid is at its first row.
+H.HERO_BD = 0.70
+function H.lhero_load()
+    if H.hero_src ~= H.data then
+        H.hero_src = H.data
+        H.build_rows()
+    end
+    return #H.featured > 0
+end
+function H.lhero_ok(L, n)
+    if H.lview ~= 'home' or H.lnf() ~= 0 or H.lsort ~= 'recent' or n == 0 then return false end
+    if L.collapsed or L.w < 900 or L.h < 600 then return false end
+    if not H.lhero_load() then return false end
+    return math.ceil(n / L.cols) > L.frows
+end
+-- Full-bleed hero band: from the sidebar edge to the window edge, flush under the header. The worker's backdrop
+-- bitmap already fades to transparent on all four edges (premultiplied alpha), so over a panel in the page colour it
+-- melts into the page with no card edge or seam. mpv composites overlay-add bitmaps ABOVE the ASS layer, so the text
+-- column ends where the backdrop's long left fade is still almost transparent.
+function H.lhero_apply(L)
+    local hh = math.max(200, math.min(340, math.floor(L.h * 0.36)))
+    L.hero_y, L.hero_h, L.dy = L.hh, hh + 8, hh + 14 -- same bottom edge and grid offset as before
+    L.gy0 = L.gy0 + L.dy
+    L.frows = math.max(1, math.floor((L.h - L.gy0 + L.rg) / (L.ch + L.rg)))
+    L.vrows = math.max(1, math.ceil((L.h - L.gy0) / (L.ch + L.rg)))
+end
+H.HERO_PLAY, H.HERO_DOT_OFF = '&HED3478&', '&H6A5A66&' -- saturated purple (#7C3AED, pre-compensated like the page colours)
+-- ---- hero navigation arrows ----
+-- Two thin chevrons over the backdrop. mpv composites overlay-add bitmaps above every ASS shape, so they are one
+-- transparent bitmap strip (overlay 43: above the backdrop 41, below the popup poster 44) running from the left arrow
+-- to the window edge. Premultiplied white stroke with a soft dark halo, so they stay visible on light artwork too.
+-- A file is written once per strip size and brightness and never rewritten while mapped; files of an old window size
+-- are removed once the new strip replaced them.
+H.HARW_AW, H.HARW_AH = 40, 60
+H.HARW_A = { idle = 0.30, focus = 0.55, hover = 0.90 }
+H.harw_done, H.harw_old, H.harw_sz = {}, {}, nil
+local function harw_seg(px, py, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local t = math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    local qx, qy = ax + t * dx - px, ay + t * dy - py
+    return math.sqrt(qx * qx + qy * qy)
+end
+-- one chevron box as BGRA rows; dir -1 = '<', 1 = '>'; a = opacity
+function H.harw_box(dir, a)
+    local aw, ah = H.HARW_AW, H.HARW_AH
+    local cx, cy = aw / 2, ah / 2
+    local tip, arm = cx + 6 * dir, cx - 6 * dir
+    local rows = {}
+    for y = 0, ah - 1 do
+        local px = {}
+        for x = 0, aw - 1 do
+            local fx, fy = x + 0.5, y + 0.5
+            local d = math.min(harw_seg(fx, fy, arm, cy - 13, tip, cy), harw_seg(fx, fy, tip, cy, arm, cy + 13))
+            local s = math.max(0, math.min(1, 1.9 - d))               -- ~3 px anti-aliased stroke
+            local hl = math.max(0, math.min(1, (7 - d) / 6)) * 0.35   -- soft dark halo
+            local c = math.floor(255 * s * a + 0.5)
+            px[#px + 1] = string.char(c, c, c, math.floor(255 * (s + hl * (1 - s)) * a + 0.5))
+        end
+        rows[y + 1] = table.concat(px)
+    end
+    return rows
+end
+function H.harw_file(sw, off_r, la, ra)
+    local sz = sw .. 'x' .. off_r
+    if H.harw_sz ~= sz then
+        for _, p in pairs(H.harw_done) do H.harw_old[#H.harw_old + 1] = p end
+        H.harw_done, H.harw_sz = {}, sz
+    end
+    local key = la .. '_' .. ra
+    if H.harw_done[key] then return H.harw_done[key] end
+    local aw, ah = H.HARW_AW, H.HARW_AH
+    local path = utils.join_path(CACHE_DIR, 'hero_arrows_' .. sz .. '_' .. key .. '.bgra')
+    local L, R = H.harw_box(-1, H.HARW_A[la]), H.harw_box(1, H.HARW_A[ra])
+    local gap, tail = string.rep('\0', (off_r - aw) * 4), string.rep('\0', (sw - off_r - aw) * 4)
+    local f = io.open(path, 'wb')
+    if not f then return nil end
+    for y = 1, ah do f:write(L[y], gap, R[y], tail) end
+    f:close()
+    H.harw_done[key] = path
+    return path
+end
+function H.lhero_arrows(L, x2, y1, hh, tx, tw, used, pr)
+    local aw, ah = H.HARW_AW, H.HARW_AH
+    local lx = tx + tw + 16
+    local rx = x2 - aw - 12
+    if rx - lx < aw * 3 then return end
+    local ay = y1 + math.floor((hh - ah) / 2)
+    local function st(side)
+        if H.hover_draw == 'harw:' .. side then return 'hover' end
+        return (H.lfocus == 'hero') and 'focus' or 'idle'
+    end
+    local sw, off_r = x2 - lx, rx - lx
+    local path = H.harw_file(sw, off_r, st('l'), st('r'))
+    if not path then return end
+    used[43] = true
+    H.ov_clip(43, lx, ay, { bgraPath = path, w = sw, h = ah }, sw, ah, sw, ah, pr)
+    for k = #H.harw_old, 1, -1 do
+        local p = H.harw_old[k]
+        if os.remove(p) or not utils.file_info(p) then table.remove(H.harw_old, k) end
+    end
+    local lr = { lx - 10, ay - 16, lx + aw + 10, ay + ah + 16, act = 'feat_prev' }
+    local rr = { rx - 10, ay - 16, x2, ay + ah + 16, act = 'feat_next' }
+    H.hits[#H.hits + 1] = lr
+    H.hits[#H.hits + 1] = rr
+    H.hero_arw = { l = lr, r = rr }
+end
+function H.lhero_draw(L, o, used, want_d, ov, pr)
+    local C = H.LC
+    H.hero_dhit = nil
+    H.hero_arw = nil
+    local c = H.featured[H.feat_idx]
+    if not c or not c.poster then return ov end
+    local STAR, PLAY, INFO = string.char(0xE2, 0x98, 0x85), string.char(0xE2, 0x96, 0xB6), string.char(0xE2, 0x93, 0x98)
+    local BUL, ELL, MID, BS = string.char(0xE2, 0x80, 0xA2), string.char(0xE2, 0x80, 0xA6), string.char(0xC2, 0xB7), string.char(92)
+    local x1, x2, y1 = L.sw or 220, L.w, L.hero_y
+    local hh = L.hero_h
+    local y2 = y1 + hh
+    local W = x2 - x1
+    o[#o + 1] = ass_rect(x1, y1, x2, y2, C.page, '&H00&')
+    local tx = L.gx0 + 1
+    -- backdrop on the right; its 4% right-edge fade sits just outside the window, so the art reaches the window edge
+    local bw = math.floor(W * H.HERO_BD / 4) * 4
+    local bx = x2 - bw + math.floor(bw * 0.04)
+    local b = H.bd[H.bd_key(c.poster.url, bw, hh)]
+    local has_bd = false
+    if b and b.status == 'ready' and b.bgraPath then
+        used[41] = true
+        H.ov_clip(41, bx, y1, { bgraPath = b.bgraPath, w = bw, h = hh }, bw, hh, bw, hh, pr)
+        has_bd = true
+    end
+    -- current backdrop first, then prefetch the other featured titles (one request at a time)
+    for s = 0, #H.featured - 1 do
+        local fc = H.featured[((H.feat_idx - 1 + s) % #H.featured) + 1]
+        local fk = fc and fc.poster and H.bd_key(fc.poster.url, bw, hh)
+        local fb = fk and H.bd[fk]
+        if fk and not (fb and (fb.status == 'ready' or fb.status == 'none')) and (H.bd_tries[fk] or 0) < 25 then
+            H.bd_request(fc.poster.url, bw, hh)
+            break
+        end
+    end
+    -- Keep the wide Hero area landscape-only. The existing page-colour panel is the fallback
+    -- while a TMDB backdrop loads and when TMDB has no backdrop; never substitute the portrait poster.
+    local d = H.details[c.poster.url]
+    local meta = poster_cache[c.poster.url] or {}
+    want_d[#want_d + 1] = c.poster.url
+    local tw = math.min(560, math.max(260, (bx - tx) + math.floor(bw * 0.12)))
+    local yy = y1 + 26
+    -- title: the largest size at which it fits the text column in at most two lines
+    local fs, tl = 32, {}
+    for _, f in ipairs({ 54, 48, 44, 40, 36, 32 }) do
+        local t = H.wrap(c.title or '', math.max(6, math.floor(tw / (f * 0.58))), 2)
+        local widest, cut = 0, false
+        for _, ln in ipairs(t) do
+            if ln:sub(-3) == ELL then cut = true end
+            widest = math.max(widest, #ln)
+        end
+        fs, tl = f, t
+        if not cut and widest * f * 0.58 <= tw then break end
+    end
+    local lh = fs + 4
+    for k, ln in ipairs(tl) do
+        o[#o + 1] = H.lt(tx, yy + (k - 1) * lh, fs, '&HFFFFFF&', (ass_escape(ln)), true)
+    end
+    yy = yy + math.max(1, #tl) * lh + 6
+    -- year, rating (gold), quality / episodes, runtime
+    local parts = {}
+    if tonumber(c.year) then parts[#parts + 1] = string.format('%d', c.year) end
+    if d and d.status == 'ready' and tonumber(d.rating) and d.rating > 0 then
+        parts[#parts + 1] = string.format('{' .. BS .. 'c&H3FC8FF&}' .. STAR .. ' %.1f{' .. BS .. 'c&HF0EEF2&}', d.rating)
+    end
+    local _, qr = H.card_meta(c, d)
+    if c.kind == 'series' and c.quality and c.quality ~= '' then parts[#parts + 1] = c.quality end
+    if qr and qr ~= '' then parts[#parts + 1] = (qr:gsub(MID, ' / ')) end
+    local rt = d and H.rt(d.runtime)
+    if rt then parts[#parts + 1] = rt end
+    if #parts > 0 then
+        o[#o + 1] = H.lt(tx, yy, 15, '&HF0EEF2&', table.concat(parts, '   ' .. BUL .. '   '), true)
+        yy = yy + 26
+    end
+    if H.card_dual(c) then H.dual_pill(o, tx, yy + 9, 11) yy = yy + 26 end
+    local gs = H.join((d and d.genres) or meta.genres)
+    if gs then
+        o[#o + 1] = H.lt(tx, yy, 13, '&HC0B8C8&', (ass_escape(truncate(gs, math.max(16, math.floor(tw / 6.8))))))
+        yy = yy + 24
+    end
+    local bh, pbw, dbw = 42, 148, 148
+    local by = y2 - 78
+    local ovl = math.max(0, math.min(3, math.floor((by - 12 - yy) / 19)))
+    local text = (d and d.overview and d.overview ~= '' and d.overview) or meta.overview or ''
+    if ovl > 0 then
+        for k, ln in ipairs(H.wrap(text, math.max(20, math.floor(tw / 7.4)), ovl)) do
+            o[#o + 1] = H.lt(tx, yy + (k - 1) * 19, 14, '&HE0DAE4&', (ass_escape(ln)))
+        end
+    end
+    -- Play (saturated purple) / Details (outlined); the keyboard focus ring goes around Play
+    if H.lfocus == 'hero' then
+        o[#o + 1] = H.rrect(tx - 4, by - 4, tx + pbw + 4, by + bh + 4, 12, C.acc, '00')
+        o[#o + 1] = H.rrect(tx - 2, by - 2, tx + pbw + 2, by + bh + 2, 10, C.page, '00')
+    end
+    o[#o + 1] = H.rrect(tx, by, tx + pbw, by + bh, 8, H.HERO_PLAY, '00')
+    o[#o + 1] = H.lt(math.floor(tx + pbw / 2), by + 21, 16, '&HFFFFFF&', ((c.kind == 'series') and (PLAY .. '  Open') or (PLAY .. '  Play')), true, 5)
+    H.hits[#H.hits + 1] = { tx, by, tx + pbw, by + bh, act = 'play', card = c }
+    local dx = tx + pbw + 14
+    o[#o + 1] = H.rrect(dx, by, dx + dbw, by + bh, 8, '&H8C7C98&', '00')
+    o[#o + 1] = H.rrect(dx + 1, by + 1, dx + dbw - 1, by + bh - 1, 7, '&H1E1520&', '00')
+    o[#o + 1] = H.lt(math.floor(dx + dbw / 2), by + 21, 16, '&HFFFFFF&', INFO .. '  Details', true, 5)
+    H.hero_dhit = { dx, by, dx + dbw, by + bh, r = 0, i = H.feat_idx }
+    H.hits[#H.hits + 1] = { dx, by, dx + dbw, by + bh, act = 'hdetails' }
+    -- round pager dots (no automatic rotation); each dot is clickable
+    local nf = #H.featured
+    if nf > 1 then
+        local dx0, dy0 = tx + 2, y2 - 24
+        for i = 1, nf do
+            local on = (i == H.feat_idx)
+            o[#o + 1] = H.rrect(dx0, dy0, dx0 + 9, dy0 + 9, 4, on and H.HERO_PLAY or H.HERO_DOT_OFF, '00')
+            H.hits[#H.hits + 1] = { dx0 - 4, dy0 - 6, dx0 + 13, dy0 + 15, act = 'hdot', i = i }
+            dx0 = dx0 + 17
+        end
+        H.lhero_arrows(L, x2, y1, hh, tx, tw, used, pr)
+    end
+    return ov
+end
+function H.lcategory_controls(o, L)
+    local C, y = H.LC, L.hh + 9
+    local x1, x2 = L.gx0, L.gx1
+    local sx2 = x2
+    local focused = H.lsearch_focus
+    o[#o + 1] = H.rrect(x1, y, sx2, y + 33, 8, focused and C.acc or C.line, '00')
+    o[#o + 1] = H.rrect(x1 + 1, y + 1, sx2 - 1, y + 32, 7, C.tile, '00')
+    local q = H.lsearch
+    local placeholder = 'Search ' .. (H.LTITLE[H.lview] or 'library') .. '...'
+    local raw = (q == '' and placeholder or q) .. (focused and '|' or '')
+    local shown = (q == '' and ('{\\c' .. C.muted .. '}') or ('{\\c' .. C.text .. '}')) .. ass_escape(truncate(raw, math.max(12, math.floor((sx2 - x1 - 22) / 7))))
+    o[#o + 1] = H.lt(x1 + 12, y + 17, 12, C.text, shown, false, 4)
+    H.hits[#H.hits + 1] = { x1, y, sx2, y + 33, act = 'lsearch' }
+end
 function H.render_lib()
     H.lib_active, H.net_panel, H.side_cur = true, false, nil
     H.lib_load()
@@ -3752,10 +4318,32 @@ function H.render_lib()
     local list, partial = H.llist()
     H.lcur_list = list
     local n = #list
+    local genre_options = H.lcategory() and H.genre_options(H.lview) or {}
+    H.genre_sidebar_options = genre_options
     H.lsel = (n == 0) and 1 or math.max(1, math.min(n, H.lsel))
-    local srow = math.floor((H.lsel - 1) / L.cols)
-    if srow < H.lrow0 then H.lrow0 = srow elseif srow > H.lrow0 + L.frows - 1 then H.lrow0 = srow - L.frows + 1 end
-    H.lrow0 = math.max(0, math.min(H.lrow0, math.max(0, math.ceil(n / L.cols) - L.frows)))
+    -- cinematic hero above the grid (Home view, grid at its first row); the grid keeps its card size and moves down
+    local hero_ok = H.lhero_ok(L, n)
+    local hero = hero_ok and H.lrow0 == 0
+    local srow
+    local function fit(on)
+        L = H.llayout()
+        if on then H.lhero_apply(L) end
+        H.L = L
+        srow = math.floor((H.lsel - 1) / L.cols)
+        if srow < H.lrow0 then H.lrow0 = srow elseif srow > H.lrow0 + L.frows - 1 then H.lrow0 = srow - L.frows + 1 end
+        H.lrow0 = math.max(0, math.min(H.lrow0, math.max(0, math.ceil(n / L.cols) - L.frows)))
+    end
+    fit(hero)
+    if hero and H.lrow0 > 0 then
+        hero = false -- scrolled below the first row: the hero scrolls away, the grid uses its usual layout
+        fit(false)
+    elseif hero_ok and not hero and H.lrow0 == 0 then
+        hero = true -- scrolled back to the top
+        fit(true)
+    end
+    H.hero_vis = hero
+    if not hero and H.lfocus == 'hero' then H.lfocus = 'grid' end
+    local hy = L.hh + (L.dy or 0)
     local pr = H.popup_rect(L)
     H.prect = pr
     local fly = L.collapsed and (H.lfly or H.lfocus == 'side')
@@ -3764,27 +4352,33 @@ function H.render_lib()
     -- content heading (reference: title centred at y 57, subtitle at 81, nothing else in the default Home view)
     local special = (H.lview == 'continue' or H.lview == 'bookmarks')
     local SUB = { continue = 'Pick up where you left off', bookmarks = 'Saved for later' }
-    o[#o + 1] = H.lt(L.gx0 + 1, L.hh + 19, 14, C.text, H.LTITLE[H.lview] or 'Recently Added', true, 4)
-    o[#o + 1] = H.lt(L.gx0 + 1, L.hh + 43, 10, C.muted, SUB[H.lview] or 'Browse your collection', false, 4)
+    if H.lcategory() then
+        H.lcategory_controls(o, L)
+        H.request_library_genres()
+    else
+        o[#o + 1] = H.lt(L.gx0 + 1, hy + 19, 14, C.text, H.LTITLE[H.lview] or 'Recently Added', true, 4)
+        o[#o + 1] = H.lt(L.gx0 + 1, hy + 43, 10, C.muted, SUB[H.lview] or 'Browse your collection', false, 4)
+    end
     -- count and sort only once the view is narrowed or re-sorted (Ctrl+S or a click cycles the sort)
     if not special and (H.lview ~= 'home' or H.lnf() > 0 or H.lsort ~= 'recent') then
         local info = ((n == 1) and '1 title' or (H.fmt_n(n) .. ' titles')) .. '  ·  ' .. H.LSORTS[H.lsort][2]
-        o[#o + 1] = H.lt(L.gx1, L.hh + 19, 10, C.muted, info, false, 6)
-        H.hits[#H.hits + 1] = { L.gx1 - 150, L.hh + 8, L.gx1, L.hh + 30, act = 'lsort' }
+        o[#o + 1] = H.lt(L.gx1, hy + 19, 10, C.muted, info, false, 6)
+        H.hits[#H.hits + 1] = { L.gx1 - 150, hy + 8, L.gx1, hy + 30, act = 'lsort' }
     end
     -- the hovered (or keyboard-selected) title, since the posters carry no captions
     local hi = tonumber((H.hover_draw or ''):match('^%-2:(%d+)$')) or ((H.lkbd and H.lfocus == 'grid') and H.lsel or nil)
     local room = math.floor((L.gx1 - L.gx0 - 130) / 5.4)
     if hi and list[hi] and room >= 12 then
-        o[#o + 1] = H.lt(L.gx1, L.hh + 43, 10, C.muted, H.linfo(H.lcard(list[hi]), room), false, 6)
+        o[#o + 1] = H.lt(L.gx1, hy + 43, 10, C.muted, H.linfo(H.lcard(list[hi]), room), false, 6)
     elseif partial and not special and n > 0 then
-        o[#o + 1] = H.lt(L.gx1, L.hh + 43, 10, C.label, 'Full library loading…', false, 6)
+        o[#o + 1] = H.lt(L.gx1, hy + 43, 10, C.label, 'Full library loading…', false, 6)
     end
     if n == 0 then
         local msg, sub
         if H.lview == 'continue' then msg, sub = 'Nothing to continue yet', 'Titles you start watching appear here.'
         elseif H.lview == 'bookmarks' then msg, sub = 'No bookmarks yet', 'Press B on a title to bookmark it.'
         elseif not H.LIB and not H.data then msg, sub = 'Preparing your library', 'Reading your media servers. This page fills in automatically.'
+        elseif H.lcategory() then msg, sub = 'No titles match these filters', 'Clear a genre or search term to see more.'
         else msg, sub = 'No titles match these filters', 'Clear a filter in the sidebar to see more.' end
         local cxm = math.floor((L.gx0 + L.gx1) / 2)
         o[#o + 1] = H.lt(cxm, L.gy0 + 60, 16, C.text, msg, true, 8)
@@ -3792,6 +4386,7 @@ function H.render_lib()
     end
     -- poster grid (row-snapped scrolling, the last row may be cut by the window edge)
     local ov, maxi = 0, 0
+    if hero then ov = H.lhero_draw(L, o, used, want_d, ov, pr) end
     local first = H.lrow0 * L.cols
     for r = 0, L.vrows - 1 do
         local y = L.gy0 + r * (L.ch + L.rg)
@@ -3804,12 +4399,14 @@ function H.render_lib()
             local x = L.gx0 + (k - 1) * (L.pw + L.gap)
             maxi = i
             local rect = { x, y, x + L.pw, y + L.ph }
-            local hidden = H.overlap(rect, pr) or H.overlap(rect, fr)
-            ov = H.lposter(o, used, ov, c, e, x, y, L, hidden, i == H.lsel and H.lfocus == 'grid' and H.lkbd == true, H.hover_draw == ('-2:' .. i))
+            -- the details popup no longer hides the whole poster: lposter cuts the bitmap with it
+            local hidden = H.overlap(rect, fr)
+            ov = H.lposter(o, used, ov, c, e, x, y, L, hidden, i == H.lsel and H.lfocus == 'grid' and H.lkbd == true, H.hover_draw == ('-2:' .. i), pr)
             if not H.overlap({ x, y, x + L.pw, y + L.ch }, fr) then H.phits[#H.phits + 1] = { x, y, x + L.pw, y + L.ch, r = -2, i = i } end
         end
     end
     H.lctx = (H.lview == 'home' and H.lnf() == 0 and H.lsort == 'recent' and maxi <= 30) and 'home' or 'cache'
+    if H.lcategory() and H.lallow_tmdb and H.lsearch == '' and H.lgenre_count() == 0 then H.lctx = 'home' end
     -- sidebar (or rail + flyout), then the header on top
     if L.collapsed then H.ldraw_rail(o, L) else H.ldraw_side(o, L, L.sw, false) end
     if fly then H.ldraw_side(o, L, 220, true) end
@@ -3825,16 +4422,20 @@ function H.render_lib()
     end
     local novl = 0
     for _ in pairs(used) do novl = novl + 1 end
+    local ovl_ids = {}
+    for id = 1, 63 do if active_overlay_ids[id] then ovl_ids[#ovl_ids + 1] = id end end
     pcall(mp.set_property_native, 'user-data/orbit/lib', { view = H.lview, sort = H.lsort, filters = table.concat(fl, ','), count = n,
         cols = L.cols, pw = L.pw, ph = L.ph, sidebar = L.sw, collapsed = L.collapsed, fly = fly == true, focus = H.lfocus, side = H.lside,
         sel = H.lsel, row0 = H.lrow0, ctx = H.lctx, partial = H.LIB == nil, titles = H.LIB and #H.LIB or 0, visible = vis,
-        overlays = novl, popup = H.popup ~= nil, w = L.w, h = L.h })
+        overlays = novl, hero = H.hero_vis == true, hero_i = H.feat_idx, hero_n = #H.featured, popup = H.popup ~= nil, w = L.w, h = L.h, clip_n = H.clip_n, ovl_ids = ovl_ids })
 end
 
 -- ---- interaction ----
 function H.lset_view(v)
     H.kill_popup()
+    if v == 'home' and H.lview ~= 'home' then H.feat_idx = 1 end -- Home opens on the first poster
     if H.lview ~= v then H.lview, H.lsel, H.lrow0 = v, 1, 0 end
+    H.lallow_tmdb = H.lcategory() and H.lsearch == '' and H.lgenre_count() == 0
     render()
 end
 
@@ -3884,14 +4485,14 @@ function H.gwcard(o, used, ov, it, i, x, y, L, pr)
     end
     local meta = poster_cache[it.url]
     local label = get_card_display_title(it, meta)
-    local hidden = H.overlap({ x, y, x + w, y + h }, pr)
+    local under = H.overlap({ x, y, x + w, y + h }, pr)
     local kind = it.isDir and 'FOLDER' or (it.isMedia and 'VIDEO' or (it.isSub and 'SUBTITLE' or 'IMAGE'))
-    if not hidden and ov < 39 and meta and meta.bgraPath and meta.bgraPath ~= '' and tonumber(meta.w) and tonumber(meta.h) then
+    if ov < 39 and meta and meta.bgraPath and meta.bgraPath ~= '' and tonumber(meta.w) and tonumber(meta.h) then
         ov = ov + 1
         used[ov] = true
-        if not meta.r then o[#o + 1] = H.rrect(x, y, x + w, y + h, R, C.tile, '00') end
-        H.ov(ov, x, y, meta, meta.w, meta.h, w, h)
-    elseif not hidden then
+        if not meta.r or under then o[#o + 1] = H.rrect(x, y, x + w, y + h, R, C.tile, '00') end
+        H.ov_clip(ov, x, y, meta, meta.w, meta.h, w, h, pr)
+    elseif not under then
         H.ltile(o, x, y, w, h, label, (not meta or meta.status == 'loading') and not H.offline_posters(), kind)
     else
         o[#o + 1] = H.rrect(x, y, x + w, y + h, R, C.tile, '00')
@@ -3947,10 +4548,10 @@ function H.render_gw()
     else
         local maxch = math.max(10, math.floor((L.gx1 - L.gx0 - 110) / 5.4))
         local title, trail = H.gw_crumbs(maxch)
-        o[#o + 1] = H.lt(L.gx0, L.hh + 18, 20, C.acc, '‹', true, 4)
-        H.hits[#H.hits + 1] = { L.gx0 - 4, L.hh + 4, L.gx0 + 14, L.hh + 32, act = 'gback' }
+        o[#o + 1] = H.lt(L.gx0, L.hh + 18, 26, C.acc, '‹', true, 4)
+        H.hits[#H.hits + 1] = { L.gx0 - 6, L.hh + 2, L.gx0 + 20, L.hh + 34, act = 'gback' }
         local tch = math.max(6, math.floor((L.gx1 - L.gx0 - 130) / 7.6))
-        o[#o + 1] = H.lt(L.gx0 + 17, L.hh + 19, 14, C.text, ass_escape(truncate(title, tch)), true, 4)
+        o[#o + 1] = H.lt(L.gx0 + 22, L.hh + 19, 14, C.text, ass_escape(truncate(title, tch)), true, 4)
         o[#o + 1] = H.lt(L.gx0 + 1, L.hh + 43, 10, C.muted, ass_escape(trail), false, 4)
     end
     o[#o + 1] = H.lt(L.gx1, (search_focused or search_query ~= '') and (L.hh + 46) or (L.hh + 19), 10, C.muted, ass_escape(right), false, 6)
@@ -3983,12 +4584,32 @@ function H.render_gw()
     H.ldraw_head(o, L)
     if H.popup and pr then H.draw_popup(L, pr, o, used, want_d) end
     H.finish(o, used, want_d)
+    local ovl_ids = {}
+    for id = 1, 63 do if active_overlay_ids[id] then ovl_ids[#ovl_ids + 1] = id end end
     pcall(mp.set_property_native, 'user-data/orbit/gw', { url = current_url, count = #items, sel = selected, scroll = scroll_offset,
         dir = (items[selected] and items[selected].isDir) and true or false,
-        cols = G.cols, rows = G.rows, pw = L.pw, ph = L.ph, sidebar = L.sw, overlays = ov, search = search_query, w = L.w, h = L.h })
+        cols = G.cols, rows = G.rows, pw = L.pw, ph = L.ph, sidebar = L.sw, overlays = ov, search = search_query, w = L.w, h = L.h,
+        clip_n = H.clip_n, ovl_ids = ovl_ids })
 end
 -- mouse in gateway browsing: sidebar, heading and flyout first, then the cards (the shared grid geometry)
 function H.gw_click(mx, my)
+    -- The first click can open the folder details popup, which covers the card and
+    -- used to consume the second click before folder navigation could see it.
+    -- Detect a repeated click on the same folder before popup hit-testing.
+    for _, c in ipairs(H.phits) do
+        local it = items[c.i]
+        if c.r == -1 and it and it.isDir and H.in_rect(mx, my, c) then
+            local now = mp.get_time()
+            if H.gw_last_click_url == it.url and now - (H.gw_last_click_at or 0) < 0.45 then
+                H.gw_last_click_url, H.gw_last_click_at = nil, nil
+                H.kill_popup()
+                activate_item(it)
+                return
+            end
+            H.gw_last_click_url, H.gw_last_click_at = it.url, now
+            break
+        end
+    end
     for k = #H.hits, 1, -1 do
         local b = H.hits[k]
         if not b.pop and H.in_rect(mx, my, b) then H.act(b) return end
@@ -4000,7 +4621,10 @@ function H.gw_click(mx, my)
             search_focused = false
             selected = c.i
             render()
-            activate_item(items[c.i])
+            if items[c.i].isDir then
+                if H.popup and H.popup.bi == c.i then H.kill_popup() activate_item(items[c.i])
+                else H.open_popup(c, true) end
+            else activate_item(items[c.i]) end
             return
         end
     end
@@ -4026,6 +4650,16 @@ function H.lmove(dr, dc)
     H.cancel_hover()
     H.lkbd = true -- the selection ring appears once the keyboard is used
     local L = H.L or H.llayout()
+    if H.lfocus == 'hero' then
+        if not H.hero_vis then
+            H.lfocus = 'grid'
+        else
+            H.kill_popup()
+            if dr > 0 then H.lfocus = 'grid' elseif dc ~= 0 then H.feat_step(dc) return end
+            render()
+            return
+        end
+    end
     if H.lfocus == 'side' then
         if dc > 0 then H.lfocus, H.lfly = 'grid', false
         elseif dc == 0 then H.lside = math.max(1, math.min(#H.LSIDE, H.lside + dr)) end
@@ -4043,11 +4677,17 @@ function H.lmove(dr, dc)
         return
     end
     if n == 0 then render() return end
+    if dr < 0 and H.hero_vis and H.lrow0 == 0 and math.floor((H.lsel - 1) / cols) == 0 then
+        H.lfocus = 'hero' -- up from the first grid row moves the focus to the hero (left/right = slide, Enter = play)
+        render()
+        return
+    end
     local s = H.lsel + dc + dr * cols
     if dc > 0 and H.lsel % cols == 0 then s = H.lsel end -- right edge: no wrap
     if s > n then s = (dr > 0 and math.floor((H.lsel - 1) / cols) < math.floor((n - 1) / cols)) and n or H.lsel end
     if s < 1 then s = H.lsel end
     H.lsel = math.max(1, math.min(n, s))
+    H.lallow_tmdb = H.lcategory() and H.lsearch == '' and H.lgenre_count() == 0
     render()
     if keep then local h = H.sel_hit() if h then H.open_popup(h, true) end end
 end
@@ -4065,6 +4705,7 @@ function H.bind()
     end
     local function B(k, n, f, rep) mp.add_forced_key_binding(k, n, f, rep and { repeatable = true } or nil) end
     B('MBTN_LEFT', 'df-mouse-left', function() local mx, my = mp.get_mouse_pos() if mx then H.click(mx, my) end end)
+    B('MBTN_LEFT_DBL', 'df-mouse-left-dbl', function() local mx, my = mp.get_mouse_pos() if mx then H.click(mx, my) end end)
     B('UP', 'df-up', function() H.move(-1, 0) end, true)
     B('DOWN', 'df-down', function() H.move(1, 0) end, true)
     B('LEFT', 'df-left', function() H.move(0, -1) end, true)
@@ -4073,6 +4714,7 @@ function H.bind()
     B('WHEEL_DOWN', 'df-wheel-down', function() H.move(1, 0) end)
     B('ENTER', 'df-enter', function()
         if H.net_panel then return H.retry() end
+        if H.lib_active and H.lcategory() and H.lsearch_focus then H.lsearch_focus, H.lsearch_all = false, false render() return end
         if H.lib_active and H.lfocus == 'side' then
             local s = H.LSIDE[H.lside]
             if s then H.act(s) end
@@ -4082,17 +4724,19 @@ function H.bind()
     end)
     B('BS', 'df-back', function()
         if H.net_panel and H.net_err then H.net_err, H.net_note = nil, nil render()
+        elseif H.lib_active and H.lcategory() and H.lsearch_focus then H.lsearch_backspace()
         elseif H.popup then H.close_popup(true)
         elseif H.lib_active then H.lback()
         else H.row, H.vscroll = H.first_row(), 0 render() end
     end)
     B('ESC', 'df-esc', function()
         if mp.get_property_bool('fullscreen') then mp.set_property_bool('fullscreen', false)
+        elseif H.lib_active and H.lcategory() and H.lsearch_focus then H.lsearch_focus, H.lsearch_all = false, false render()
         elseif H.popup then H.close_popup(true)
         elseif H.lib_active and (H.lfocus == 'side' or H.lfly) then H.lfocus, H.lfly = 'grid', false render()
         elseif mp.get_property('path') then active = false sync_uosc() update_keybindings() render() end
     end)
-    B('/', 'df-search', function() H.start_search('') end)
+    B('/', 'df-search', function() if H.lib_active and H.lcategory() then H.lsearch_focus = true render() else H.start_search('') end end)
     B('CTRL+h', 'df-home', function()
         H.kill_popup()
         if view_mode ~= 'home' then H.go_home() return end -- browse/search share this binding name
@@ -4108,6 +4752,7 @@ function H.bind()
         render()
     end)
     B('CTRL+s', 'df-lsort', function() if H.lib_active then H.lsort_cycle() end end)
+    B('CTRL+a', 'df-lsearch-all', function() if H.lib_active and H.lcategory() and H.lsearch_focus then H.lsearch_all = true render() end end)
     B('CTRL+o', 'df-lclassic', function() H.kill_popup() H.libmode = not H.libmode clear_poster_overlays() render() end)
     B('CTRL+b', 'df-bookmark-ctrl', function() H.bookmark((H.popup and H.popup.card) or H.cur_card()) end)
     B('CTRL+m', 'df-bookmarks-view', H.open_bm)
@@ -4117,6 +4762,10 @@ function H.bind()
     mp.add_forced_key_binding('ANY_UNICODE', 'df-type', function(t)
         if not t or (t.event ~= 'down' and t.event ~= 'repeat' and t.event ~= 'press') then return end
         local ch = t.key_text or ''
+        if H.lib_active and H.lcategory() and H.lsearch_focus then
+            if ch ~= '' and ch:byte(1) >= 32 then H.lsearch_edit(ch, H.lsearch_all) end
+            return
+        end
         if ch == '' or ch:byte(1) < 32 or ch == ' ' then return end
         local lc = ch:lower()
         if H.net_panel and (lc == 'r' or lc == 's') then
@@ -4153,6 +4802,7 @@ local function handle_mouse_click()
         return
     end
     if H.gw_on() then return H.gw_click(mx, my) end
+    if view_mode == 'home' and H.lib_active then return H.click(mx, my) end
 
     local pad = 36
     local home_x1, home_x2 = osd_w - pad - 90, osd_w - pad
@@ -4289,11 +4939,15 @@ function update_keybindings()
         mp.remove_key_binding("df-play-back")
         mp.remove_key_binding("df-play-esc")
         mp.remove_key_binding("df-play-enter")
+        mp.remove_key_binding("df-play-dblclick-fs")
         for _, n in ipairs({ "df-play-left", "df-play-right", "df-play-sleft", "df-play-sright", "df-play-up", "df-play-down", "df-play-next", "df-play-prev", "df-play-home" }) do
             mp.remove_key_binding(n)
         end
 
         mp.add_forced_key_binding("MBTN_LEFT", "df-mouse-left", handle_mouse_click)
+        -- The two ordinary click events handle folder navigation. Claim the separate mpv
+        -- double-click event so it cannot also run mpv's default fullscreen action.
+        mp.add_forced_key_binding("MBTN_LEFT_DBL", "df-mouse-left-dbl", function() end)
         mp.add_forced_key_binding("WHEEL_UP", "df-wheel-up", function()
             if #items == 0 then return end
             if grid_mode then
@@ -4567,7 +5221,7 @@ function update_keybindings()
         for _, name in ipairs({
             "df-up", "df-down", "df-left", "df-right", "df-ctrla", "df-ctrlv",
             "df-home", "df-enter", "df-back", "df-esc", "df-search", "df-type",
-            "df-wheel-up", "df-wheel-down", "df-mouse-left",
+            "df-wheel-up", "df-wheel-down", "df-mouse-left", "df-mouse-left-dbl",
             "df-bookmark-ctrl", "df-bookmarks-view", "df-grid-toggle", "df-refresh-posters",
             "df-tab", "df-del", "df-kp-del"
         }) do
@@ -4586,6 +5240,11 @@ function update_keybindings()
                 return_to_browse_from_playback()
             end
         end)
+        -- Double-click fullscreen was removed; fullscreen is controlled through the player's
+        -- fullscreen button only. The key is still claimed (but otherwise ignored) here so mpv's
+        -- own built-in default ("MBTN_LEFT_DBL cycle fullscreen") cannot unexpectedly toggle
+        -- fullscreen on the bare video surface during playback.
+        mp.add_forced_key_binding("MBTN_LEFT_DBL", "df-play-dblclick-fs", function() end)
         -- DhakaFlix-owned playback keys (do not depend on a user's personal input.conf):
         -- Left/Right 5 s, Shift+Left/Right 30 s, Up/Down volume 5
         local function PB(k, n, f) mp.add_forced_key_binding(k, n, f, { repeatable = true }) end
@@ -4666,6 +5325,45 @@ mp.register_event("file-loaded", function()
         last_flash_time = mp.get_time()
         mp.commandv("script-message-to", "uosc", "flash-elements", "timeline,controls,top_bar")
     end
+    -- Resolve subtitles silently in the worker background; never block mpv's event loop.
+    local cur = H.cur
+    if not cur or not cur.url or H.PREF_SUB == 'off' or H.sub_req_busy then return end
+    mp.add_timeout(0.8, function()
+        if not H.cur or H.cur.url ~= cur.url or H.PREF_SUB == 'off' then return end
+        local tracks = mp.get_property_native('track-list') or {}
+        for _, track in ipairs(tracks) do
+            if track.type == 'sub' and track.selected then return end
+        end
+        local langs = nil
+        if type(H.PREF_SUB) == 'table' and #H.PREF_SUB > 0 then
+            local codes = {}
+            for _, code in ipairs(H.PREF_SUB) do
+                local aliases = H.LANG_ALIASES and H.LANG_ALIASES[code]
+                codes[#codes + 1] = aliases and aliases[1] or code
+            end
+            langs = table.concat(codes, ',')
+        end
+        local payload = utils.format_json({ url = cur.url, title = cur.title or '', language = langs })
+        if not payload then return end
+        local req_path = CACHE_DIR .. '\\subtitle_req_' .. tostring(math.floor(mp.get_time() * 1000)) .. '.json'
+        local f = io.open(req_path, 'wb')
+        if not f then return end
+        f:write(payload) f:close()
+        H.sub_req_busy = cur.url
+        mp.command_native_async({ name = 'subprocess', playback_only = false, capture_stdout = true,
+            args = { 'curl.exe', '-s', '--max-time', '18', '-X', 'POST', '-H', 'Content-Type: application/json', '--data-binary', '@' .. req_path,
+                WORKER_URL:gsub('/resolve$', '/subtitle') } }, function(ok, res)
+            H.sub_req_busy = nil
+            pcall(os.remove, req_path)
+            if not ok or not res or res.status ~= 0 or not res.stdout or res.stdout == '' then return end
+            local result = utils.parse_json(res.stdout)
+            local path = result and result.subtitle and result.subtitle.path
+            if type(path) ~= 'string' or path == '' or not H.cur or H.cur.url ~= cur.url then return end
+            local now_tracks = mp.get_property_native('track-list') or {}
+            for _, track in ipairs(now_tracks) do if track.type == 'sub' and track.selected then return end end
+            mp.commandv('sub-add', path, 'select')
+        end)
+    end)
 end)
 
 mp.register_event("idle", function()
@@ -5091,6 +5789,17 @@ H.load_watch()
 pcall(H.pc_load)
 H.reload(true)
 mp.register_event('shutdown', function() if H.pc_timer then pcall(H.pc_save) end end)
+-- Playback-freeze diagnostics (evidence-gathering only): times the periodic callbacks below and warns in
+-- mpv's own log when one takes unusually long. Never changes behaviour, never retries, never terminates or
+-- restarts anything.
+function H.diag_call(name, fn, ...)
+    local t0 = mp.get_time()
+    local ok, r1, r2 = pcall(fn, ...)
+    local dt = mp.get_time() - t0
+    if dt > 0.2 then mp.msg.warn(string.format('[freeze-diag] %s took %.3fs', name, dt)) end
+    if not ok then mp.msg.error('[freeze-diag] ' .. name .. ' failed: ' .. tostring(r1)) return nil end
+    return r1, r2
+end
 -- Playback heartbeat for indexer_tsv.mjs (cache\playback_state.json): it pauses its server requests while a video is
 -- loaded and exits once the player has closed. Written every 5 s, at once when playback starts or stops, and with
 -- closed=true at shutdown. "at" is in ms. Written to a temporary file first, so a reader never sees half a file.
@@ -5108,9 +5817,9 @@ function H.hb_write(closed)
         if not os.rename(tmp, H.PB_STATE) then os.remove(tmp) end
     end
 end
-mp.observe_property('idle-active', 'bool', function() pcall(H.hb_write, false) end)
-mp.add_periodic_timer(5, function() pcall(H.hb_write, false) end)
-mp.register_event('shutdown', function() pcall(H.hb_write, true) end)
+mp.observe_property('idle-active', 'bool', function() H.diag_call('hb_write', H.hb_write, false) end)
+mp.add_periodic_timer(5, function() H.diag_call('hb_write', H.hb_write, false) end)
+mp.register_event('shutdown', function() H.diag_call('hb_write', H.hb_write, true) end)
 mp.set_property("title", "${?media-title:${media-title} - }" .. APP_NAME)
 H.go_home()
 mp.add_timeout(0.15, sync_uosc)
@@ -5119,15 +5828,15 @@ mp.add_timeout(0.15, sync_uosc)
 mp.observe_property("time-pos", "number", function(_, v) if v and H.cur then H.last_pos = v end end)
 mp.observe_property("duration", "number", function(_, v) if v and H.cur then H.last_dur = v end end)
 mp.add_periodic_timer(15, function()
-    if H.cur and not mp.get_property_bool("pause", false) then pcall(H.record_progress) end
+    if H.cur and not mp.get_property_bool("pause", false) then H.diag_call('record_progress', H.record_progress) end
 end)
 -- Pick up new home.json written by home_builder.mjs (mtime check only)
 mp.add_periodic_timer(20, function()
-    if H.reload(false) and active and view_mode == "home" then render() end
+    if H.diag_call('reload', H.reload, false) and active and view_mode == "home" then render() end
 end)
 -- Settings saved meanwhile (gear or Start menu) restart the player; the unreachable panel follows the indexer
 mp.add_periodic_timer(2, function()
-    pcall(H.check_config)
+    H.diag_call('check_config', H.check_config)
     if active and view_mode == "home" and (not H.data or H.net_panel) then
         local was = H.index_failed()
         load_index()

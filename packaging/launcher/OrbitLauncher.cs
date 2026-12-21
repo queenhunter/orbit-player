@@ -97,6 +97,62 @@ namespace OrbitPlayer
         }
     }
 
+    // Playback-freeze diagnostics (evidence-gathering only). Polls the Lua heartbeat (cache\playback_state.json)
+    // and mpv's own process state on a thread independent of the one blocked in Process.WaitForExit(), so it keeps
+    // producing evidence even while the main thread is stuck waiting for mpv to exit. Never terminates or restarts
+    // mpv, and never writes anything -- read-only polling plus log lines.
+    static class FreezeMonitor
+    {
+        public static void Run(Process mpv, string pbStatePath)
+        {
+            int pid = mpv.Id;
+            TimeSpan lastCpu = TimeSpan.Zero;
+            bool haveCpu = false;
+            Log.Write("launcher.log", "[freeze-diag] monitor started for pid " + pid);
+            while (true)
+            {
+                Thread.Sleep(15000);
+                bool exited;
+                try { exited = mpv.HasExited; } catch { exited = true; }
+                if (exited) break;
+                try
+                {
+                    bool responding = true;
+                    try { responding = mpv.Responding; } catch { }
+                    TimeSpan cpu = TimeSpan.Zero;
+                    try { cpu = mpv.TotalProcessorTime; } catch { }
+                    string cpuDelta = haveCpu ? ((cpu - lastCpu).TotalMilliseconds).ToString("F0") + "ms/15s" : "n/a";
+                    lastCpu = cpu; haveCpu = true;
+
+                    long at = -1; object playingObj = null;
+                    try
+                    {
+                        if (File.Exists(pbStatePath))
+                        {
+                            string json = File.ReadAllText(pbStatePath);
+                            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+                            if (d != null)
+                            {
+                                if (d.ContainsKey("at")) at = Convert.ToInt64(d["at"]);
+                                if (d.ContainsKey("playing")) playingObj = d["playing"];
+                            }
+                        }
+                    }
+                    catch (Exception ex) { Log.Write("launcher.log", "[freeze-diag] heartbeat read failed: " + ex.Message); }
+
+                    long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+                    string ageStr = (at > 0) ? ((nowMs - at) / 1000.0).ToString("F1") + "s" : "unknown";
+                    bool stale = at > 0 && (nowMs - at) > 30000;
+
+                    Log.Write("launcher.log", "[freeze-diag] pid=" + pid + " responding=" + responding + " cpu=" + cpuDelta +
+                        " heartbeatAge=" + ageStr + " playing=" + (playingObj == null ? "?" : playingObj.ToString()) + (stale ? " STALE" : ""));
+                }
+                catch (Exception ex) { Log.Write("launcher.log", "[freeze-diag] monitor tick error: " + ex.Message); }
+            }
+            Log.Write("launcher.log", "[freeze-diag] monitor stopped (mpv exited)");
+        }
+    }
+
     static class UserConfig
     {
         public enum State { Missing, Ok, Recovered, Unreadable }
@@ -1164,7 +1220,7 @@ namespace OrbitPlayer
         public static int Run(List<string> passThrough)
         {
             string mpvDir = Path.Combine(Paths.App, "mpv");
-            string mpvExe = Path.Combine(mpvDir, "mpv.exe");
+            string mpvExe = Path.Combine(mpvDir, "Orbit Player.exe");
             string mpvCom = Path.Combine(mpvDir, "mpv.com");
             string nodeDir = Path.Combine(Paths.App, "node");
             string nodeExe = Path.Combine(nodeDir, "node.exe");
@@ -1213,6 +1269,9 @@ namespace OrbitPlayer
             // Test-only builds: DFX_TEST_GUARD=1 makes every helper refuse the real data folder. Release builds clear the
             // guard and the indexer's test hooks, so a leftover environment never changes their behaviour.
             SetEnv("DFX_TEST_GUARD", BuildInfo.TestBuild ? "1" : null);
+            // Named test slots get separate localhost workers so they can run beside an older test instance.
+            SetEnv("DFX_PORT", BuildInfo.TestBuild && BuildInfo.DataFolder.StartsWith("OrbitPlayer-Test-", StringComparison.Ordinal)
+                ? BuildInfo.WorkerPort.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
             if (!BuildInfo.TestBuild)
                 foreach (string k in new[] { "DFX_INDEX_INTERVAL_MS", "DFX_INDEX_RETRY_MS", "DFX_INDEX_SNAPSHOT_MS", "DFX_INDEX_CONCURRENCY", "DFX_INDEX_RENAME_TIMEOUT_MS", "DFX_INDEX_STANDALONE", "DFX_INDEX_CRASH_AT" }) SetEnv(k, null);
             SetEnv("PATH", mpvDir + ";" + nodeDir + ";" + (Environment.GetEnvironmentVariable("PATH") ?? ""));
@@ -1235,6 +1294,7 @@ namespace OrbitPlayer
             args.Append(' ').Append(Q("--watch-later-dir=" + Path.Combine(Paths.Data, "watch_later")));
             args.Append(' ').Append(Q("--demuxer-cache-dir=" + Path.Combine(Paths.Data, "mpv_cache")));
             args.Append(" --load-scripts=no");
+            args.Append(" --title=\"Orbit Player — ${media-title}\"");
             args.Append(' ').Append(Q("--script=" + Path.Combine(confDir, "scripts", "uosc")));
             args.Append(' ').Append(Q("--script=" + Path.Combine(confDir, "scripts", "thumbfast.lua")));
             args.Append(' ').Append(Q("--script=" + Path.Combine(dfDir, "scripts", "dhakaflix.lua")));
@@ -1249,6 +1309,14 @@ namespace OrbitPlayer
                 using (Process mpv = Process.Start(psi))
                 {
                     Log.Write("launcher.log", "mpv pid " + mpv.Id);
+                    Thread identityThread = new Thread(() => ApplyWindowAppUserModelId(mpv, BuildInfo.AppUserModelId));
+                    identityThread.IsBackground = true;
+                    identityThread.Name = "OrbitPlayerWindowIdentity";
+                    identityThread.Start();
+                    Thread freezeMonitor = new Thread(() => FreezeMonitor.Run(mpv, Path.Combine(Paths.Cache, "playback_state.json")));
+                    freezeMonitor.IsBackground = true;
+                    freezeMonitor.Name = "FreezeMonitor";
+                    freezeMonitor.Start();
                     mpv.WaitForExit();
                     code = mpv.ExitCode;
                 }
@@ -1264,6 +1332,68 @@ namespace OrbitPlayer
             StopHelpers(null);
             return code == RestartCode ? 0 : code;
         }
+
+        static void ApplyWindowAppUserModelId(Process process, string appId)
+        {
+            // MPV remains its own process. Label its top-level window with the same explicit AppUserModelID as the
+            // launcher so Windows groups the chained processes as Orbit Player in the taskbar and Alt+Tab.
+            Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            PropertyKey key = new PropertyKey { FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), PropertyId = 5 };
+            for (int i = 0; i < 160; i++)
+            {
+                try
+                {
+                    if (process.HasExited) return;
+                    process.Refresh();
+                    IntPtr hwnd = process.MainWindowHandle;
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        IPropertyStore store;
+                        if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) == 0)
+                        {
+                            try
+                            {
+                                IntPtr value = Marshal.StringToCoTaskMemUni(appId);
+                                try
+                                {
+                                    PropVariant variant = new PropVariant { Type = 31, Value = value }; // VT_LPWSTR
+                                    if (store.SetValue(ref key, ref variant) == 0)
+                                    {
+                                        store.Commit();
+                                        Log.Write("launcher.log", "Orbit Player AppUserModelID applied to the MPV window");
+                                        return;
+                                    }
+                                }
+                                finally { Marshal.FreeCoTaskMem(value); }
+                            }
+                            finally { Marshal.ReleaseComObject(store); }
+                        }
+                    }
+                }
+                catch { return; }
+                Thread.Sleep(50);
+            }
+            Log.Write("launcher.log", "MPV window AppUserModelID was not applied before timeout");
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        struct PropertyKey { public Guid FormatId; public uint PropertyId; }
+
+        [StructLayout(LayoutKind.Explicit, Size = 24)]
+        struct PropVariant { [FieldOffset(0)] public ushort Type; [FieldOffset(8)] public IntPtr Value; }
+
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPropertyStore
+        {
+            [PreserveSig] int GetCount(out uint count);
+            [PreserveSig] int GetAt(uint index, out PropertyKey key);
+            [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant value);
+            [PreserveSig] int SetValue(ref PropertyKey key, ref PropVariant value);
+            [PreserveSig] int Commit();
+        }
+
+        [DllImport("shell32.dll", PreserveSig = true)]
+        static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, out IPropertyStore store);
 
         // Stops the helpers this launcher started. With nodeExe, also every other process of the bundled node.exe
         // (the player can start its own poster worker), so a restart never keeps a worker with the old settings.
@@ -1448,10 +1578,13 @@ namespace OrbitPlayer
     static class Program
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
         [STAThread]
         static int Main(string[] argv)
         {
+            try { SetCurrentProcessExplicitAppUserModelID(BuildInfo.AppUserModelId); } catch { }
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

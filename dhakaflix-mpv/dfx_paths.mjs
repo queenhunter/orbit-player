@@ -78,6 +78,7 @@ export function loadConfig() {
     gatewayUrl,
     tmdbReadToken: String(c.tmdbReadToken || "").trim() || envDir("DFX_TMDB_READ_TOKEN"),
     tmdbApiKey: String(c.tmdbApiKey || "").trim() || envDir("DFX_TMDB_API_KEY"),
+    openSubtitlesApiKey: envDir(["DFX", "OPENSUBTITLES", "API", "KEY"].join("_")),
     serverHosts: Array.isArray(c.serverHosts) ? c.serverHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean) : [],
   };
 }

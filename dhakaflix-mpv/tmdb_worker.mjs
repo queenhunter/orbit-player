@@ -24,6 +24,7 @@ const GATEWAY_ORIGIN = CFG.gatewayUrl;
 const testNum = (k) => (TEST_GUARD && Number(process.env[k])) || 0;
 const TMDB_API = (TEST_GUARD && process.env.DFX_TMDB_API) || "https://api.themoviedb.org/3";
 const TMDB_IMG = (TEST_GUARD && process.env.DFX_TMDB_IMG) || "https://image.tmdb.org/t/p";
+const SUBTITLES_API = (TEST_GUARD && process.env.DFX_OPENSUBTITLES_API) || "https://api.opensubtitles.com/api/v1";
 const SEARCH_BUDGET = testNum("DFX_TMDB_BUDGET") || 400; // new title searches per hour (manual refreshes included)
 const SEARCH_WINDOW = 3600 * 1000;
 const MAX_TMDB_ITEMS = 60; // items of one /resolve call that may be looked up; the rest are answered from the cache
@@ -278,10 +279,10 @@ function cleanSegmentTitle(raw) {
     .replace(/\.[a-z0-9]{2,4}$/i, "")
     .replace(/~?\s*downloaded\s+from\s+.*$/i, "")
     .replace(/^\d{1,3}\.\s+/, "")
-    .replace(/[\[\(\{][^\]\)\}]*?(1080p|720p|480p|2160p|4k|bluray|bdrip|brrip|webrip|web-dl|hdrip|dvdrip|x264|x265|hevc|10bit|dual audio|hindi|english|subbed|dubbed|3d|imax|extended|unrated|remastered|psa|yts|mkvcage|judas)[^\]\)\}]*[\]\)\}]/gi, " ")
-    .replace(/\((TV\s+(?:Mini\s+)?Series|TV\s+Documentary|TV\s+Special|TV\s+Movie)\s*(\d{4})?[^\)]*\)/gi, " $2 ")
+    .replace(/[\[\(\{][^\]\)\}]*?(1080p|720p|480p|2160p|4k|bluray|bdrip|brrip|webrip|web-dl|hdrip|dvdrip|x264|x265|hevc|10bit|dual audio|multi audio|hindi|english|subbed|dubbed|3d|imax|extended|unrated|remastered|psa|yts|mkvcage|judas)[^\]\)\}]*[\]\)\}]/gi, " ")
+    .replace(/\((TV\s+(?:Mini\s+)?Series|TV\s+Documentary|TV\s+Special|TV\s+Movie|TV\s+Cartoon)\s*(\d{4})?[^\)]*\)/gi, " $2 ")
     .replace(/\b(S\d{1,2}E\d{1,3}|S\d{1,2}|Season\s*\d+|Episode\s*\d+|E\d{1,3})\b.*$/i, " ")
-    .replace(/\b(1080p|720p|480p|2160p|4k|uhd|bluray|blu-ray|bdrip|brrip|webrip|web-dl|webdl|hdrip|dvdrip|hdtv|x264|x265|h\.?264|h\.?265|hevc|avc|10bit|8bit|aac|ac3|dts|ddp5\.?1|6ch|2ch|imax|extended|unrated|remastered|dual\s*audio|mkvcage(\.ws)?|yts(\.\w+)?|yify|rarbg|olamovies(\.\w+)?|psa(rips)?|ettv|eztv|hc|esub|proper|repack)\b/gi, " ")
+    .replace(/\b(1080p|720p|480p|2160p|4k|uhd|bluray|blu-ray|bdrip|brrip|webrip|web-dl|webdl|hdrip|dvdrip|hdtv|x264|x265|h\.?264|h\.?265|hevc|avc|10bit|8bit|aac|ac3|dts|ddp5\.?1|6ch|2ch|imax|extended|unrated|remastered|(?:dual|multi)\s*audio|mkvcage(\.ws)?|yts(\.\w+)?|yify|rarbg|olamovies(\.\w+)?|psa(rips)?|ettv|eztv|hc|esub|proper|repack)\b/gi, " ")
     .replace(/[\._]+/g, " ")
     .replace(/\s*-\s*$/g, " ")
     .replace(/\s+/g, " ")
@@ -311,7 +312,8 @@ function extractQueryInfo(item) {
   const rawTitle = String(item.title || "");
   const folderPath = String(item.folder || "");
   const fullLower = (rawTitle + " " + folderPath + " " + (item.url || "")).toLowerCase();
-  const isTvHint = /\b(s\d{1,2}e\d{1,3}|season\s*\d+|episode\s*\d+|tv\s+(?:mini\s+)?series|web\s+series|k-?drama|anime|cartoon)\b/i.test(fullLower);
+  const explicitType = item.mediaHint === "movie" || item.mediaHint === "tv" ? item.mediaHint : null;
+  const isTvHint = explicitType ? explicitType === "tv" : /\b(s\d{1,2}e\d{1,3}|season\s*\d+|episode\s*\d+|tv\s+(?:mini\s+)?series|web\s+series|k-?drama|anime|cartoon)\b/i.test(fullLower);
 
   if (item.isDir) {
     const cleanName = rawTitle.replace(/\s*-?\s*\(?(1080p|720p|4k|2160p)\)?/gi, "").replace(/\s*-\s*$/, "").trim();
@@ -454,7 +456,8 @@ async function searchTmdbBest(info) {
   const dateStr = isTv ? best.first_air_date : best.release_date;
   const year = dateStr && /^\d{4}/.test(dateStr) ? Number(dateStr.slice(0, 4)) : (info.year || null);
   const gmap = (isTv ? genreCache.tv : genreCache.movie) || {};
-  const genres = Array.isArray(best.genre_ids) ? best.genre_ids.map((id) => gmap[String(id)]).filter(Boolean).slice(0, 3) : [];
+  const genreIds = Array.isArray(best.genre_ids) ? [...new Set(best.genre_ids.map(Number).filter(Number.isInteger))] : [];
+  const genres = genreIds.map((id) => gmap[String(id)]).filter(Boolean).slice(0, 3);
 
   return {
     source: "tmdb",
@@ -463,6 +466,7 @@ async function searchTmdbBest(info) {
     title: (isTv ? best.name : best.title) || info.title,
     year,
     overview: String(best.overview || "").replace(/\s+/g, " ").trim(),
+    genreIds,
     genres,
     posterUrl: `${TMDB_IMG}/w342${best.poster_path}`,
   };
@@ -588,6 +592,7 @@ const CLEANUP_INTERVAL = 6 * HOUR;
 const CLEANUP_DELAY = Number(process.env.DFX_CLEANUP_DELAY_MS) || 15000;
 const CLOCK_OFFSET = Number(process.env.DFX_CLOCK_OFFSET_MS) || 0; // test hook only
 const INDEX_FILE = path.join(CACHE_ROOT, "cache_index.json");
+const SUBTITLES_DIR = path.join(CACHE_ROOT, "subtitles");
 const nowMs = () => Date.now() + CLOCK_OFFSET;
 
 function emptyIndex() {
@@ -699,7 +704,7 @@ function titleAge(t) {
 }
 
 function titleUsable(t) {
-  return !!t && titleAge(t) < TMDB_HARD_TTL && !!t.file && fileOk(posterFsPath(t.file));
+  return !!t && titleAge(t) < TMDB_HARD_TTL;
 }
 
 function titleRefreshDue(t) {
@@ -764,7 +769,7 @@ function migrateLegacy() {
       if (!t) {
         index.titles[key] = {
           type, id: e.tmdbId, title: e.title || "", year: e.year || null, overview: e.overview || "",
-          genres: Array.isArray(e.genres) ? e.genres : [], posterPath: posterPathFromUrl(e.posterUrl),
+          genres: Array.isArray(e.genres) ? e.genres : [], genreIds: Array.isArray(e.genreIds) ? e.genreIds : [], posterPath: posterPathFromUrl(e.posterUrl),
           file, base: path.basename(file, path.extname(file)), fetchedAt: checkedAt,
         };
         stats.titles++;
@@ -827,18 +832,26 @@ function writeFileAtomic(p, buf) {
 function storeTitle(key, r, buf) {
   const type = key.split(":")[0];
   const posterPath = posterPathFromUrl(r.posterUrl);
-  const digest = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 12);
-  const base = `t_${type}_${r.tmdbId}_${digest}`;
-  const file = base + safeExt(posterPath, ".jpg");
-  if (!fileOk(posterFsPath(file))) writeFileAtomic(posterFsPath(file), buf);
   const prev = index.titles[key];
-  const changed = !!prev && prev.base !== base;
+  let base = "";
+  let file = "";
+  if (buf) {
+    const digest = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 12);
+    base = `t_${type}_${r.tmdbId}_${digest}`;
+    file = base + safeExt(posterPath, ".jpg");
+    if (!fileOk(posterFsPath(file))) writeFileAtomic(posterFsPath(file), buf);
+    delete index.retired[base];
+    delete index.retired[file];
+  } else if (prev && prev.file && fileOk(posterFsPath(prev.file))) {
+    base = prev.base || "";
+    file = prev.file;
+  }
+  const changed = !!prev && prev.base !== base && !!base;
   if (changed) retire(prev);
-  delete index.retired[base];
-  delete index.retired[file];
   index.titles[key] = {
     type, id: r.tmdbId, title: r.title || (prev && prev.title) || "", year: r.year || null,
     overview: r.overview || "", genres: Array.isArray(r.genres) ? r.genres : [],
+    genreIds: Array.isArray(r.genreIds) ? [...new Set(r.genreIds.map(Number).filter(Number.isInteger))] : (prev && Array.isArray(prev.genreIds) ? prev.genreIds : []),
     posterPath, file, base, fetchedAt: nowMs(),
     details: prev && prev.details, detailsAt: prev && prev.detailsAt,
     backdropFile: prev && prev.backdropFile, backdropBase: prev && prev.backdropBase,
@@ -851,12 +864,19 @@ async function ensureTitle(r) {
   const key = `${r.mediaType === "tv" ? "tv" : "movie"}:${r.tmdbId}`;
   const posterPath = posterPathFromUrl(r.posterUrl);
   const cur = index.titles[key];
-  if (titleUsable(cur) && cur.posterPath === posterPath) return key;
+  if (titleUsable(cur) && cur.posterPath === posterPath && cur.file && fileOk(posterFsPath(cur.file))) {
+    const ids = Array.isArray(r.genreIds) ? [...new Set(r.genreIds.map(Number).filter(Number.isInteger))] : [];
+    if (ids.length && JSON.stringify(cur.genreIds || []) !== JSON.stringify(ids)) {
+      cur.genreIds = ids;
+      cur.genres = Array.isArray(r.genres) ? r.genres : cur.genres;
+      saveIndexSoon();
+    }
+    return key;
+  }
   return once(inflight.title, key, async () => {
     const again = index.titles[key];
-    if (titleUsable(again) && again.posterPath === posterPath) return key;
+    if (titleUsable(again) && again.posterPath === posterPath && again.file && fileOk(posterFsPath(again.file))) return key;
     const buf = await fetchBuffer(r.posterUrl, null);
-    if (!buf) return titleUsable(again) ? key : null;
     storeTitle(key, r, buf);
     return key;
   });
@@ -896,6 +916,7 @@ async function refreshTitle(key) {
       year: yearOf(isTv ? data.first_air_date : data.release_date, t.year),
       overview: cleanText(data.overview),
       genres: Array.isArray(data.genres) ? data.genres.map((g) => g && g.name).filter(Boolean).slice(0, 3) : t.genres,
+      genreIds: Array.isArray(data.genres) ? [...new Set(data.genres.map((g) => Number(g && g.id)).filter(Number.isInteger))] : (t.genreIds || []),
       posterUrl: `${TMDB_IMG}/w342${data.poster_path}`,
     };
     const buf = await fetchBuffer(r.posterUrl, null);
@@ -926,6 +947,7 @@ function extractDetails(data, type) {
     director: [...new Set(directors)].slice(0, 2),
     cast: cast.slice(0, 5).map((c) => c && c.name).filter(Boolean),
     genres: Array.isArray(data.genres) ? data.genres.map((g) => g && g.name).filter(Boolean).slice(0, 4) : [],
+    genreIds: Array.isArray(data.genres) ? [...new Set(data.genres.map((g) => Number(g && g.id)).filter(Number.isInteger))] : [],
     seasons: Number(data.number_of_seasons) || 0,
     episodes: Number(data.number_of_episodes) || 0,
     overview: cleanText(data.overview),
@@ -960,15 +982,16 @@ function ensureDetails(key) {
 
 function detailsFor(url) {
   const it = index.items[url];
-  if (!it || it.kind !== "tmdb") return { status: it ? "none" : "unknown" };
-  const t = index.titles[it.ref];
+  const ref = it && (it.kind === "tmdb" ? it.ref : it.kind === "gateway" ? it.tmdbRef : null);
+  if (!ref) return { status: it ? "none" : "unknown" };
+  const t = index.titles[ref];
   if (!t) return { status: "unknown" };
-  const base = { mediaType: t.type, title: t.title, year: t.year, overview: t.overview, genres: t.genres };
+  const base = { mediaType: t.type, title: t.title, year: t.year, overview: t.overview, genres: t.genres, genreIds: t.genreIds || [] };
   if (detailsFresh(t)) return { status: "ready", ...base, ...t.details, overview: t.details.overview || t.overview };
   const backoff = t.detailsRetryAt && nowMs() < t.detailsRetryAt;
   // while TMDB is paused (HTTP 429 backoff or circuit breaker) the cached part is shown and nothing is queued
   if (!backoff && pausedLeft() === 0 && creds && (creds.readToken || creds.apiKey)) {
-    ensureDetails(it.ref).catch(() => {});
+    ensureDetails(ref).catch(() => {});
     return { status: "loading", ...base, ...(t.details || {}) };
   }
   return { status: t.details ? "ready" : "partial", ...base, ...(t.details || {}) };
@@ -1011,6 +1034,8 @@ const CONV_RETRY = 10 * 60 * 1000;
 // premultiplied alpha (left and bottom edges) so it blends into the page and the hero
 // text stays readable beside it. Files live in posters/ and bgra/ and are covered by cleanup.
 const backdropFailures = new Map();
+const gatewayBackdropJobs = new Set();
+const gatewayBackdropResults = new Map();
 function fadeBackdrop(buf, w, h) {
   const fl = Math.max(1, w * 0.5), fr = Math.max(1, w * 0.04), fb = Math.max(1, h * 0.3), ft = Math.max(1, h * 0.05);
   const ss = (v) => { v = v < 0 ? 0 : v > 1 ? 1 : v; return v * v * (3 - 2 * v); };
@@ -1025,17 +1050,64 @@ function fadeBackdrop(buf, w, h) {
   }
   return buf;
 }
+function gatewayBackdropFor(url, w, h) {
+  const key = `${url}|${w}x${h}`;
+  const cached = gatewayBackdropResults.get(key);
+  if (cached) return cached;
+  if (gatewayBackdropJobs.has(key)) return { status: "loading" };
+  gatewayBackdropJobs.add(key);
+  (async () => {
+    const item = { url, isDir: /\/$/.test(url) };
+    const candidates = await findGatewayImagesForItem(item);
+    const heroScore = (c) => {
+      const s = `${c.title} ${c.url}`.toLowerCase();
+      let score = 0;
+      if (/backdrop|fanart|wallpaper|background|banner/.test(s)) score += 100;
+      if (/poster|cover|folder/.test(s)) score -= 35;
+      if (/thumb|screen|snap|sample|preview|sprite/.test(s)) score -= 100;
+      return score;
+    };
+    candidates.sort((a, b) => heroScore(b) - heroScore(a));
+    for (const candidate of candidates.slice(0, 5)) {
+      const id = await ensureAsset(candidate.url);
+      const asset = id ? index.assets[id] : null;
+      if (!asset) continue;
+      const base = `hb_${id}`;
+      const out = bgraFsPath(base, w, h);
+      if (fileOk(out, w * h * 4)) {
+        const dims = asset.dims;
+        if (dims && dims.w >= 640 && dims.w / dims.h >= 1.35) {
+          gatewayBackdropResults.set(key, { status: "ready", bgraPath: out, w, h });
+          return;
+        }
+        continue;
+      }
+      const converted = await convertToBgra(posterFsPath(asset.file), out, w, h, "cover");
+      const dims = converted.dims;
+      if (dims) { asset.dims = dims; saveIndexSoon(); }
+      if (!converted.ok || !dims || dims.w < 640 || dims.w / dims.h < 1.35) continue;
+      writeFileAtomic(out, fadeBackdrop(fs.readFileSync(out), w, h));
+      gatewayBackdropResults.set(key, { status: "ready", bgraPath: out, w, h });
+      return;
+    }
+    gatewayBackdropResults.set(key, { status: "none" });
+  })().catch(() => gatewayBackdropResults.set(key, { status: "none" }))
+    .finally(() => gatewayBackdropJobs.delete(key));
+  return { status: "loading" };
+}
+
 function backdropFor(url, w, h) {
   const it = index.items[url];
-  if (!it || it.kind !== "tmdb") return { status: it ? "none" : "unknown" };
-  const t = index.titles[it.ref];
+  const ref = it && (it.kind === "tmdb" ? it.ref : it.kind === "gateway" ? it.tmdbRef : null);
+  if (!ref) return { status: it ? "none" : "unknown" };
+  const t = index.titles[ref];
   if (!t) return { status: "unknown" };
   const hasKey = !!t.details && Object.prototype.hasOwnProperty.call(t.details, "backdrop");
   if (!hasKey) {
     if (!creds || !(creds.readToken || creds.apiKey)) return { status: "none" };
     if (t.detailsRetryAt && nowMs() < t.detailsRetryAt) return { status: "none" };
     if (t.details && detailsFresh(t)) t.detailsAt = 0; // one refetch adds backdrop_path to older cached details
-    ensureDetails(it.ref).catch(() => {});
+    ensureDetails(ref).catch(() => {});
     return { status: "loading" };
   }
   const bp = t.details.backdrop;
@@ -1138,6 +1210,10 @@ function resolveItem(item, w, h, force, allow) {
 async function resolveItemNow(item, w, h, force, allow) {
   const url = item.url;
   const info = extractQueryInfo(item);
+  const prev = index.items[url];
+  const previousSubtitle = prev && prev.subtitle ? { subtitle: prev.subtitle } : {};
+  const prevTmdbRef = (prev && (prev.tmdbRef || (prev.kind === "tmdb" ? prev.ref : null))) || undefined;
+  let gatewayArt = prev && prev.kind === "gateway" && assetUsable(index.assets[prev.ref]) ? { ...prev } : null;
   let offline = false;
   let untried = false;
   let retryIn = OFFLINE_RETRY;
@@ -1145,7 +1221,7 @@ async function resolveItemNow(item, w, h, force, allow) {
   if (item.isImg) {
     const id = await ensureAsset(url);
     if (id) {
-      index.items[url] = { kind: "gateway", ref: id, mediaType: "image", title: item.title, year: null, checkedAt: nowMs(), retryTmdbAt: 0 };
+      index.items[url] = { kind: "gateway", ref: id, mediaType: "image", title: item.title, year: null, checkedAt: nowMs(), retryTmdbAt: 0, ...previousSubtitle };
       saveIndexSoon();
       return;
     }
@@ -1164,12 +1240,12 @@ async function resolveItemNow(item, w, h, force, allow) {
       const dims = a.dims || null;
       if (dims && (dims.w < 64 || dims.h < 64)) continue;
       if (dims && dims.w > dims.h * 1.45 && candidates.length > 1) continue;
-      index.items[url] = {
+      gatewayArt = {
         kind: "gateway", ref: id, mediaType: item.isDir ? "folder" : info.mediaHint,
         title: info.title || item.title, year: info.year || null, checkedAt: nowMs(), retryTmdbAt: 0,
+        gwChecked: true, ...(prevTmdbRef ? { tmdbRef: prevTmdbRef } : {}),
       };
-      saveIndexSoon();
-      return;
+      break;
     }
   }
 
@@ -1177,7 +1253,9 @@ async function resolveItemNow(item, w, h, force, allow) {
     const t = await resolveTmdb(info, force, allow);
     if (t.key && force && allow && pausedLeft() === 0) await refreshTitle(t.key);
     if (t.key && index.titles[t.key]) {
-      index.items[url] = { kind: "tmdb", ref: t.key, checkedAt: nowMs() };
+      index.items[url] = gatewayArt
+        ? { ...gatewayArt, tmdbRef: t.key, checkedAt: nowMs(), retryTmdbAt: 0, gwChecked: true, ...previousSubtitle }
+        : { kind: "tmdb", ref: t.key, checkedAt: nowMs(), gwChecked: true, ...previousSubtitle };
       saveIndexSoon();
       return;
     }
@@ -1190,9 +1268,21 @@ async function resolveItemNow(item, w, h, force, allow) {
 
   // A failed lookup (offline, HTTP 429, paused, search limit) is retried after retryIn instead of NONE_RECHECK.
   const checkedAt = offline ? nowMs() - NONE_RECHECK + retryIn : nowMs();
+  if (prevTmdbRef && titleUsable(index.titles[prevTmdbRef])) {
+    index.items[url] = gatewayArt
+      ? { ...gatewayArt, tmdbRef: prevTmdbRef, checkedAt, retryTmdbAt, gwChecked: true, ...previousSubtitle }
+      : { kind: "tmdb", ref: prevTmdbRef, checkedAt: nowMs(), gwChecked: true, ...previousSubtitle };
+    saveIndexSoon();
+    return;
+  }
+  if (gatewayArt) {
+    index.items[url] = { ...gatewayArt, checkedAt, retryTmdbAt, gwChecked: true, ...pending, ...previousSubtitle };
+    saveIndexSoon();
+    return;
+  }
   index.items[url] = {
     kind: "none", mediaType: item.isDir ? "folder" : info.mediaHint,
-    title: info.title || item.title, year: info.year || null, checkedAt, ...pending,
+    title: info.title || item.title, year: info.year || null, checkedAt, ...pending, ...previousSubtitle,
   };
   saveIndexSoon();
 }
@@ -1215,6 +1305,7 @@ function portraitish(d) {
 function artFor(it, fill) {
   if (it.kind === "tmdb") {
     const t = index.titles[it.ref];
+    if (!t || !t.file || !fileOk(posterFsPath(t.file))) return null;
     return { base: t.base, file: t.file, mode: "cover" };
   }
   if (it.kind === "gateway") {
@@ -1228,10 +1319,16 @@ function artFor(it, fill) {
 function displayFor(it, item) {
   if (it && it.kind === "tmdb") {
     const t = index.titles[it.ref];
-    if (titleUsable(t)) {
-      return { source: "tmdb", mediaType: t.type, title: t.title || item.title, year: t.year || null, genres: t.genres || [], overview: t.overview || "" };
+    if (t) {
+      return { source: "tmdb", mediaType: t.type, title: t.title || item.title, year: t.year || null, genres: t.genres || [], genreIds: t.genreIds || [], overview: t.overview || "" };
     }
   } else if (it && (it.kind === "gateway" || it.kind === "none")) {
+    if (it.kind === "gateway" && it.tmdbRef) {
+      const t = index.titles[it.tmdbRef];
+      if (t) {
+        return { source: "gateway", mediaType: t.type, title: t.title || item.title, year: t.year || null, genres: t.genres || [], genreIds: t.genreIds || [], overview: t.overview || "" };
+      }
+    }
     return { source: it.kind, mediaType: it.mediaType || "movie", title: it.title || item.title, year: it.year || null, genres: [], overview: "" };
   }
   return { source: "loading", mediaType: item.isDir ? "folder" : "movie", title: item.title, year: null, genres: [], overview: "" };
@@ -1248,6 +1345,37 @@ const MAX_CONCURRENT = 3;
 const MAX_BACKGROUND = 1;
 
 // fill: the library grid's cover-cropped variant (sizes are "WxH" or "WxH:c")
+async function revalidateGatewayForTmdb(item, w, h) {
+  const cur = index.items[item.url];
+  if (!cur || cur.kind !== "tmdb" || cur.gwChecked) return;
+  const info = extractQueryInfo(item);
+  if (!item.isSub && (!item.isDir || !info.skipTmdb)) {
+    const candidates = await findGatewayImagesForItem(item);
+    for (const cand of candidates.slice(0, 3)) {
+      if (rankGatewayImage(cand.title, cand.url) < -20) continue;
+      const id = await ensureAsset(cand.url);
+      const a = id ? index.assets[id] : null;
+      if (!a) continue;
+      const conv = await ensureBgra(a.base, a.file, w, h, "contain");
+      if (!conv.ok) continue;
+      if (conv.dims) a.dims = conv.dims;
+      const dims = a.dims || null;
+      if (dims && (dims.w < 64 || dims.h < 64)) continue;
+      if (dims && dims.w > dims.h * 1.45 && candidates.length > 1) continue;
+      index.items[item.url] = {
+        kind: "gateway", ref: id, tmdbRef: cur.ref,
+        mediaType: item.isDir ? "folder" : info.mediaHint,
+        title: info.title || item.title, year: info.year || null,
+        checkedAt: nowMs(), retryTmdbAt: 0, gwChecked: true, ...(cur.subtitle ? { subtitle: cur.subtitle } : {}),
+      };
+      saveIndexSoon();
+      return;
+    }
+  }
+  cur.gwChecked = true;
+  saveIndexSoon();
+}
+
 function enqueueItem(item, w, h, force, allow, fill) {
   const size = `${w}x${h}${fill ? ":c" : ""}`;
   const job = fgJobs.get(item.url);
@@ -1360,7 +1488,20 @@ function describe(item, w, h, force, allow, radius) {
   if (it.kind === "tmdb") {
     const key = it.ref;
     if (titleRefreshDue(index.titles[key])) enqueueBackground(`refresh|${key}`, () => refreshTitle(key));
-  } else if ((it.kind === "none" && nowMs() - (it.checkedAt || 0) >= NONE_RECHECK)
+    if (!it.gwChecked) {
+      const snap = { ...item };
+      enqueueBackground(`gw|${item.url}`, () => revalidateGatewayForTmdb(snap, w, h));
+    }
+  } else if (it.kind === "gateway" && it.tmdbRef) {
+    const key = it.tmdbRef;
+    const title = index.titles[key];
+    if (title && titleRefreshDue(title)) enqueueBackground(`refresh|${key}`, () => refreshTitle(key));
+    else if (!title) {
+      const snap = { ...item };
+      enqueueBackground(`item|${item.url}`, () => resolveItem(snap, w, h, false, true));
+    }
+  }
+  if ((it.kind === "none" && nowMs() - (it.checkedAt || 0) >= NONE_RECHECK)
     || (it.kind === "gateway" && it.retryTmdbAt && nowMs() >= it.retryTmdbAt)) {
     const snap = { ...item };
     enqueueBackground(`item|${item.url}`, () => resolveItem(snap, w, h, false, true)); // re-check: homepage/search only
@@ -1517,6 +1658,124 @@ function sendJson(res, obj) {
   res.end(JSON.stringify(obj));
 }
 
+const subtitleJobs = new Map();
+const subtitleRetryAt = new Map();
+const normalizeSubtitleTitle = (s) => String(s || "").normalize("NFKD").toLowerCase()
+  .replace(/\.[a-z0-9]{2,4}$/i, "").replace(/\b(19|20)\d{2}\b/g, " ")
+  .replace(/\bs\d{1,2}[ ._-]*e\d{1,3}\b|\b\d{1,2}x\d{1,3}\b/g, " ")
+  .replace(/\b(?:2160p|1080p|720p|480p|4k|uhd|bluray|blu ray|bdrip|brrip|web dl|web rip|webrip|hdrip|dvdrip|hdtv|x264|x265|h264|h265|hevc|aac|dts|proper|repack)\b.*$/g, " ")
+  .replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+function subtitleCandidateMatches(a, wanted, ids) {
+  if (!a || typeof a !== "object") return false;
+  const fd = a.feature_details && typeof a.feature_details === "object" ? a.feature_details : {};
+  const idMatch = !!(ids.tmdbId && fd.tmdb_id && Number(fd.tmdb_id) === ids.tmdbId);
+  if (ids.tmdbId && fd.tmdb_id && !idMatch) return false;
+  if (wanted.isEpisode) {
+    if (Number(a.season_number) !== wanted.season || Number(a.episode_number) !== wanted.episode) return false;
+    if (fd.season_number != null && Number(fd.season_number) !== wanted.season) return false;
+    if (fd.episode_number != null && Number(fd.episode_number) !== wanted.episode) return false;
+  }
+  const expected = normalizeSubtitleTitle(wanted.title);
+  const actual = normalizeSubtitleTitle(fd.title || fd.name || a.release);
+  if (!actual || !expected) return false;
+  // Exact indexed title identity (or an exact TMDB ID) is required after removing only known release tags.
+  return idMatch || actual === expected;
+}
+async function subtitleFetch(url, options = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally { clearTimeout(timer); }
+}
+async function findSubtitle(payload) {
+  const mediaUrl = typeof payload.url === "string" ? payload.url : "";
+  const title = String(payload.title || payload.filename || "").trim();
+  if (!mediaUrl || !title || !CFG.openSubtitlesApiKey) return { status: "unavailable" };
+  const cachedItem = index.items[mediaUrl] || {};
+  const cachedSub = cachedItem.subtitle;
+  if (cachedSub && cachedSub.path && fs.existsSync(cachedSub.path)) return { status: "cached", subtitle: cachedSub };
+  const digest = crypto.createHash("sha256").update(mediaUrl).digest("hex");
+  const metaPath = path.join(SUBTITLES_DIR, `${digest}.json`);
+  try {
+    const saved = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    if (saved.path && fs.existsSync(saved.path)) {
+      index.items[mediaUrl] = { ...cachedItem, subtitle: saved };
+      saveIndexSoon();
+      return { status: "cached", subtitle: saved };
+    }
+  } catch {}
+  if (subtitleRetryAt.get(mediaUrl) > Date.now()) return { status: "retry_later" };
+  if (subtitleJobs.has(mediaUrl)) return subtitleJobs.get(mediaUrl);
+  const job = (async () => {
+    const episode = String(title).match(/(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})(?:[^0-9]|$)/i)
+      || String(title).match(/(?:^|[^0-9])(\d{1,2})x(\d{1,3})(?:[^0-9]|$)/i);
+    const wanted = { title: String(payload.seriesTitle || title), isEpisode: !!episode,
+      season: episode ? Number(episode[1]) : 0, episode: episode ? Number(episode[2]) : 0 };
+    const item = index.items[mediaUrl] || {};
+    const ref = item.tmdbRef || (item.kind === "tmdb" ? item.ref : null);
+    const tmdbTitle = ref && index.titles[ref];
+    const ids = { tmdbId: tmdbTitle && Number(tmdbTitle.id) || 0 };
+    const query = new URLSearchParams({ query: title });
+    if (payload.language) query.set("languages", String(payload.language).slice(0, 64));
+    if (wanted.isEpisode) {
+      query.set("season_number", String(wanted.season));
+      query.set("episode_number", String(wanted.episode));
+      if (ids.tmdbId && tmdbTitle.type === "tv") query.set("tmdb_id", String(ids.tmdbId));
+    } else if (ids.tmdbId && tmdbTitle.type === "movie") query.set("tmdb_id", String(ids.tmdbId));
+    const headers = { Accept: "application/json", "Api-Key": CFG.openSubtitlesApiKey, "User-Agent": "Orbit Player v0.3" };
+    const response = await subtitleFetch(`${SUBTITLES_API}/subtitles?${query}`, { headers });
+    if (response.status === 429) {
+      const retry = Number(response.headers.get("retry-after"));
+      subtitleRetryAt.set(mediaUrl, Date.now() + Math.min(6 * 3600_000, Math.max(60_000, retry * 1000 || 15 * 60_000)));
+      return { status: "rate_limited" };
+    }
+    if (!response.ok) {
+      subtitleRetryAt.set(mediaUrl, Date.now() + 30 * 60_000);
+      return { status: "provider_error" };
+    }
+    const data = await response.json();
+    const rows = Array.isArray(data.data) ? data.data : [];
+    const selected = rows.find((row) => subtitleCandidateMatches(row && row.attributes, wanted, ids));
+    const file = selected && selected.attributes && Array.isArray(selected.attributes.files) && selected.attributes.files[0];
+    if (!file || file.file_id == null) {
+      subtitleRetryAt.set(mediaUrl, Date.now() + 12 * 3600_000);
+      return { status: "not_found" };
+    }
+    const dl = await subtitleFetch(`${SUBTITLES_API}/download`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ file_id: file.file_id, sub_format: "srt" }) });
+    if (dl.status === 429) {
+      subtitleRetryAt.set(mediaUrl, Date.now() + 60 * 60_000);
+      return { status: "rate_limited" };
+    }
+    if (!dl.ok) { subtitleRetryAt.set(mediaUrl, Date.now() + 30 * 60_000); return { status: "provider_error" }; }
+    const link = await dl.json();
+    const safeDownloadLink = typeof link.link === "string" && (/^https:\/\//i.test(link.link)
+      || (TEST_GUARD && /^http:\/\/127\.0\.0\.1(?::\d+)?\//i.test(link.link)));
+    if (!safeDownloadLink) return { status: "provider_error" };
+    const content = await subtitleFetch(link.link, { headers: { "User-Agent": "Orbit Player v0.3" } });
+    if (!content.ok) return { status: "provider_error" };
+    const bytes = Buffer.from(await content.arrayBuffer());
+    if (bytes.length < 20 || bytes.length > 15 * 1024 * 1024) return { status: "invalid_file" };
+    const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+    if (!/(?:-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}|^\s*WEBVTT|^\s*\[Script Info\])/m.test(text)) return { status: "invalid_file" };
+    fs.mkdirSync(SUBTITLES_DIR, { recursive: true });
+    const subPath = path.join(SUBTITLES_DIR, `${digest}.srt`);
+    fs.writeFileSync(`${subPath}.part`, bytes);
+    fs.renameSync(`${subPath}.part`, subPath);
+    const subtitle = { path: subPath, provider: "opensubtitles", language: String(selected.attributes.language || ""),
+      fileId: String(file.file_id), title: String(selected.attributes.release || ""), downloadedAt: Date.now(),
+      season: wanted.isEpisode ? wanted.season : undefined, episode: wanted.isEpisode ? wanted.episode : undefined };
+    fs.writeFileSync(`${metaPath}.part`, JSON.stringify(subtitle));
+    fs.renameSync(`${metaPath}.part`, metaPath);
+    index.items[mediaUrl] = { ...item, subtitle };
+    saveIndexSoon();
+    return { status: "downloaded", subtitle };
+  })().catch(() => ({ status: "network_error" })).finally(() => subtitleJobs.delete(mediaUrl));
+  subtitleJobs.set(mediaUrl, job);
+  return job;
+}
+
 loadIndex();
 
 const server = http.createServer((req, res) => {
@@ -1560,6 +1819,43 @@ const server = http.createServer((req, res) => {
         results[u] = d;
       }
       sendJson(res, { pending, results });
+    });
+    return;
+  }
+  // Read-only local projection of the worker's existing TMDB item cache. The caller
+  // supplies URLs from library.json, so this endpoint cannot add catalogue members
+  // and never performs Gateway or TMDB requests.
+  if (req.method === "POST" && req.url === "/library-genres") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      let payload = {};
+      try { payload = JSON.parse(body || "{}"); } catch {}
+      const urls = Array.isArray(payload.urls) ? payload.urls.slice(0, 5000) : [];
+      const results = {};
+      for (const url of urls) {
+        if (typeof url !== "string" || !url) continue;
+        const item = index.items[url];
+        const ref = item && (item.tmdbRef || (item.kind === "tmdb" ? item.ref : null));
+        const title = ref && index.titles[ref];
+        if (!title || (title.type !== "movie" && title.type !== "tv")) continue;
+        const ids = Array.isArray(title.genreIds) && title.genreIds.length
+          ? title.genreIds
+          : (title.details && Array.isArray(title.details.genreIds) ? title.details.genreIds : []);
+        if (ids.length) results[url] = { type: title.type, ids: [...new Set(ids.map(Number).filter(Number.isInteger))] };
+      }
+      sendJson(res, { definitions: genreCache, results });
+    });
+    return;
+  }
+  if (req.method === "POST" && req.url === "/subtitle") {
+    let body = "";
+    req.on("data", (chunk) => { if (body.length < 16384) body += chunk; });
+    req.on("end", async () => {
+      let payload = {};
+      try { payload = JSON.parse(body || "{}"); } catch {}
+      try { sendJson(res, await findSubtitle(payload)); }
+      catch { sendJson(res, { status: "network_error" }); }
     });
     return;
   }

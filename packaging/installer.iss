@@ -36,9 +36,11 @@
   #define AppName BaseAppName + " Test"
   #define AppIdGuid "{{8F4A2C61-3B7E-4D19-A6C5-2E9B1D7F4A03}"
   #define LegacyAppName "SamOnline MPV Test"
+  #define OrbitAppUserModelId "queenhunter.OrbitPlayer.Test"
 #else
   #define AppIdGuid "{{6C1E2B8A-4F3D-4C7E-9A51-3B0D7E2F9C41}"
   #define LegacyAppName "SamOnline MPV"
+  #define OrbitAppUserModelId "queenhunter.OrbitPlayer"
 #endif
 
 [Setup]
@@ -89,11 +91,11 @@ Type: filesandordirs; Name: "{autoprograms}\{#LegacyAppName}"
 Type: files; Name: "{autodesktop}\{#LegacyAppName}.lnk"
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{group}\{#AppName} Settings"; Filename: "{app}\{#AppExe}"; Parameters: "--setup"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#OrbitAppUserModelId}"
+Name: "{group}\{#AppName} Settings"; Filename: "{app}\{#AppExe}"; Parameters: "--setup"; AppUserModelID: "{#OrbitAppUserModelId}"
 Name: "{group}\{#AppName} Read Me"; Filename: "{app}\README.txt"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; AppUserModelID: "{#OrbitAppUserModelId}"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

@@ -18,16 +18,17 @@ in `packaging\build.ps1`, and cached in `packaging\.cache`.
 ## Build
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 1.1.0
 # portable zip only:
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0 -SkipInstaller
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 1.1.0 -SkipInstaller
 # explicit Inno Setup compiler:
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 # test-only package (see Test builds below; never release it):
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.2.0-test.1 -TestBuild -NoBuiltinTmdb
 ```
 
-The build stages everything in `packaging\out\work`, then scans the staged text
+Use `-WorkSlot <name>` to select a new `packaging\out\work-<name>` staging directory when the default work tree should be preserved.
+The build stages everything in its selected work directory, then scans the staged text
 files for private gateway addresses, local paths and the developer's own TMDB
 credentials. If anything is found, it fails.
 
@@ -70,6 +71,10 @@ Obfuscation only prevents casual discovery: anyone with the executable can still
 recover them, so use credentials meant for this application only.
 `-NoBuiltinTmdb` builds without them; such builds are for tests only and must not
 be released.
+
+## Automatic subtitles
+
+Automatic subtitle retrieval uses the OpenSubtitles API. Set `DFX_` + `OPENSUBTITLES_` + `API_KEY` in the Windows user environment before starting Orbit Player to enable it. The key is read by the local worker and is not included in the package or written to logs. Without a key, playback continues normally and automatic lookup remains inactive.
 
 ## Package layout
 

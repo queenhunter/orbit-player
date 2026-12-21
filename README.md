@@ -46,7 +46,7 @@ downloaded first, and no extra streaming server or cloud service is involved.
 
 | Area | What it does |
 |---|---|
-| Homepage | A library layout built from the gateway: a sidebar with **Home**, **Movies**, **TV Series** and **Anime**, filters for quality (4K, 1080p, 720p), audio (Dual Audio, Bengali, English) and type (Movies, Series), and a large poster grid that opens on recently added titles and can be sorted by Recent, A-Z or Year (Ctrl+S). The bar at the foot of the sidebar holds search, **Continue Watching**, **Bookmarks**, the **Gateway** folders and Settings. Ctrl+O switches to the earlier row-style homepage (recently uploaded, IMDb Top 250, 1080p, 720p, Dual Audio and more). |
+| Homepage | A library layout built from the gateway: a sidebar with **Home**, **Movies**, **TV Series** and **Anime**, search above the poster grid, and collapsible TMDB genre filters in the sidebar. Quality (4K, 1080p, 720p), audio (Dual Audio, Bengali, English) and type (Movies, Series) filters combine with genres; the grid opens on recently added titles and can be sorted by Recent, A-Z or Year (Ctrl+S). The foot of the sidebar holds **Continue Watching**, **Bookmarks**, the **Gateway** folders and Settings. Ctrl+O switches to the earlier row-style homepage (recently uploaded, IMDb Top 250, 1080p, 720p, Dual Audio and more). |
 | Movies, TV series and anime | Sorted using the gateway's category folders. Series and anime open to their seasons and episodes. |
 | Quality grouping | 1080p and 720p releases of the same movie share one card. Choose the version with `q` or the quality button in the details panel. |
 | Search | Global search across the player's local index of the gateway. Press `/` or simply start typing. |
@@ -54,7 +54,7 @@ downloaded first, and no extra streaming server or cloud service is involved.
 | TMDB posters and metadata | Posters, backdrops and details are fetched from TMDB and cached locally. When TMDB has no match, images from the gateway folder are used where available. |
 | Dual Audio | A **DUAL AUDIO** badge and homepage row for releases whose names mark two or more audio tracks (for example "Dual Audio" or "Multi Audio"). Detection is based on file and folder names only; the audio tracks themselves are not inspected. |
 | Playback | mpv with hardware decoding when available, an on-screen control bar (uosc) and seek-bar thumbnails (thumbfast). |
-| Audio tracks and subtitles | Subtitle and audio-track buttons in the control bar. The audio button appears when a file has more than one audio track. |
+| Audio tracks and subtitles | Subtitle and audio-track buttons in the control bar. Matching subtitles can be retrieved silently through OpenSubtitles when an API key is configured. The audio button appears when a file has more than one audio track. |
 | Resume | Playback positions are saved, and unfinished titles appear in **Continue Watching**. |
 | Bookmarks | Bookmark movies, episodes or folders. Bookmarks are kept across restarts, and items that are no longer available are marked. |
 | Gateway browser | The **Gateway** button opens the gateway's original folder structure inside the player. |
@@ -104,7 +104,7 @@ The numbered badges mark the parts described in each caption. Server paths and a
 
 ## Download and installation
 
-> **Download Orbit Player 1.0.0** from the [Releases page](https://github.com/queenhunter/orbit-player/releases).
+> **Download Orbit Player 1.1.0** from the [Releases page](https://github.com/queenhunter/orbit-player/releases).
 > Each release includes `SHA256SUMS.txt` for checking your download and the corresponding source of the
 > bundled mpv.
 
@@ -358,7 +358,7 @@ Inno Setup for the installer. Prerequisites and options are described in
 [`docs/BUILDING.md`](docs/BUILDING.md).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 0.1.0
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Version 1.1.0
 ```
 
 ## Support and contribution
