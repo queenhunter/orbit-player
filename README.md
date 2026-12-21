@@ -98,9 +98,15 @@ The numbered badges mark the parts described in each caption. Server paths and a
 </tr>
 <tr>
 <td><img src="docs/images/13-bookmarks.png" alt="Bookmarks"><br><b>Bookmarks</b>: (1) the Bookmarks button (Ctrl+M), (2) bookmarked titles.</td>
-<td></td>
+<td><img src="docs/images/14-home-tmdb-hero.png" alt="Home screen with a wide TMDB Hero backdrop"><br><b>Featured Hero</b>: a landscape TMDB backdrop above the recently added library.</td>
+</tr>
+<tr>
+<td><img src="docs/images/15-movies-genre-browser.png" alt="Movies view with the Genres browser expanded in the sidebar"><br><b>Genre browser</b>: expand Genres in the sidebar; search remains above the poster grid.</td>
+<td><img src="docs/images/16-movies-action-filter.png" alt="Movies filtered by the Action genre"><br><b>Local genre filter</b>: Action is selected and the grid shows matching library titles.</td>
 </tr>
 </table>
+
+See the [Orbit Player 1.1.0 release notes](docs/ORBIT_PLAYER_1.1.0_RELEASE.md) for the complete feature summary and download links.
 
 ## Download and installation
 

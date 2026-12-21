@@ -112,6 +112,24 @@ layout. In Movies, TV Series and Anime, search stays above the poster grid. Open
 to choose one or more local-library genres; selected genres combine with AND and **Clear All** removes the genre
 selection. Ctrl+O switches to the previous row-style homepage and back.
 
+In Movies, TV Series and Anime, search stays above the poster grid. The **Genres** section expands in the left
+sidebar and lists genres represented by the loaded local catalogue. Select a genre to filter the current grid;
+select more than one to require every selected genre. Collapse the list to save sidebar space while keeping the
+selection active. Use **Clear All** to restore the unfiltered category. Filtering works from the loaded index.
+
+![Orbit Player 1.1.0 Hero with a wide TMDB backdrop](images/14-home-tmdb-hero.png)
+
+The featured Hero uses wide TMDB backdrop artwork. If a title has no TMDB backdrop, Orbit Player uses its dark
+fallback instead of stretching a portrait poster.
+
+![Movies with the Genres browser expanded](images/15-movies-genre-browser.png)
+
+The search field stays above the poster grid while genre choices expand in the sidebar.
+
+![Movies filtered by Action](images/16-movies-action-filter.png)
+
+The count and poster grid update to the matching titles in the local catalogue.
+
 ![Library homepage](images/01-library-home.png)
 
 Library homepage: (1) Browse, (2) filters, (3) library bar, (4) the Home view with recently added titles.
