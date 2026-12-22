@@ -157,6 +157,11 @@ enter your own gateway's address on the first-run screen or in Settings.
 |---|---|---|---|
 | **SamOnline** | First working server | Passed: connected and tested successfully by the developer during the Orbit Player 1.0.0 release smoke test (connection test, homepage and catalogue, movie playback and seeking). | **Pending:** not yet confirmed by other users. |
 
+The primary Gateway address for **SamOnline** is `http://172.16.50.4/`. This is a private-network
+address and is accessible only to users with appropriate **SamOnline** network access. Users outside
+that network cannot assume it will work. **SamOnline** is an example working server; Orbit Player
+does not require every user to connect to it.
+
 **Help verify a server.** If you use Orbit Player with an h5ai gateway, report whether it works by opening an
 issue on [GitHub Issues](https://github.com/queenhunter/orbit-player/issues) with the server name, the Orbit
 Player version and what you tested. Do not post the gateway address, credentials or your `config.json`.
@@ -164,16 +169,20 @@ A server is added to this table, or its community verification updated, only aft
 
 ## Initial setup
 
-The **Settings** window opens the first time the player starts.
+The **Settings** window opens the first time the player starts. For example, **SamOnline** users
+with appropriate network access can use this Gateway URL:
 
-1. Under **Gateway URL**, enter the address of your h5ai media gateway, for example `http://192.168.0.10/`.
+1. Under **Gateway URL**, enter `http://172.16.50.4/` for **SamOnline**. Users on other networks must
+   enter the address of their own compatible h5ai Gateway.
    This is the only required setting; no gateway is preconfigured.
 2. Click **Test connection**. The result shows whether the gateway is reachable and whether TMDB accepted
    the credentials, for example *"TMDB (built-in credentials): credentials accepted."*
 3. Click **Save and launch**.
 
-The player then builds a search index of your gateway in the background. The homepage and search fill in as
-the index grows, which can take a few minutes on large gateways.
+The player then builds a search index of your Gateway in the background. Movies, TV Series and Anime are
+populated automatically from category folders found while indexing that Gateway; they do not need separate
+Gateway addresses or manual category-path configuration. The homepage and search fill in as the index grows,
+which can take a few minutes on large gateways.
 
 ### TMDB credentials
 
